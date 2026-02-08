@@ -1,0 +1,153 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:./dev.db"
+}
+
+// SQLite connector does not support native enums, so we store roles as text
+model User {
+  id            String    @id @default(cuid())
+  username      String    @unique
+  name          String
+  email         String    @unique
+  password      String
+  role          String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  requests      Request[]
+  notifications Notification[]
+  transactions  Transaction[]
+  activityLogs  ActivityLog[]
+  closedPeriods BalancePeriod[] @relation("ClosedByUser")
+  
+  @@map("users")
+}
+
+model Request {
+  id               String        @id @default(cuid())
+  title            String
+  description      String
+  amount           Float
+  category         String
+  status           String        @default("PENDING") // PENDING, APPROVED, REJECTED, COMPLETED
+  preferredPaymentMode String?
+  
+  requesterId      String
+  requester        User          @relation(fields: [requesterId], references: [id])
+  
+  transactionId    String?       @unique
+  transaction      Transaction?  @relation("RequestTransaction", fields: [transactionId], references: [id])
+  proofOfPurchase  String?
+  proofMime        String?
+  proofSize        Int?
+  
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  
+  @@map("requests")
+}
+
+model Transaction {
+  id              String       @id @default(cuid())
+  date            DateTime     @default(now())
+  category        String
+  responsable     String
+  recuPar         String
+  paymentMode     String
+  section         String
+  amount          Float
+  description     String
+  type            String       // IN or OUT
+  status          String       @default("RECORDED") // PENDING_PROOF, FINALIZED, RECORDED
+
+  balancePeriodId String?
+  balancePeriod   BalancePeriod? @relation(fields: [balancePeriodId], references: [id])
+  
+  requestId       String?      @unique
+  request         Request?     @relation("RequestTransaction")
+  
+  createdById     String
+  createdBy       User         @relation(fields: [createdById], references: [id])
+  
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  
+  @@map("transactions")
+}
+
+model BalancePeriod {
+  id              String       @id @default(cuid())
+  month           Int
+  year            Int
+  openingBalance  Float        @default(0)
+  closingBalance  Float?
+  status          String       @default("OPEN") // OPEN, CLOSED
+  autoCreateNext  Boolean      @default(false)
+  closedAt        DateTime?
+  closedById      String?
+  closedBy        User?        @relation("ClosedByUser", fields: [closedById], references: [id])
+  transactions    Transaction[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@unique([month, year])
+  @@map("balance_periods")
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  message   String
+  type      String   @default("INFO")
+  link      String?
+  meta      String?
+  read      Boolean  @default(false)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@map("notifications")
+}
+
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  action     String
+  entityType String
+  entityId   String
+  details    String?
+  createdAt  DateTime @default(now())
+  
+  @@map("activity_logs")
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  
+  @@map("categories")
+}
+
+model PaymentMode {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  
+  @@map("payment_modes")
+}
+
+model Section {
+  id        String   @id @default(cuid())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  
+  @@map("sections")
+}
