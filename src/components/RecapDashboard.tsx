@@ -1,7 +1,7 @@
 ﻿'use client'
 
 import { useMemo, useState } from 'react'
-import { Download, Filter, PieChart, RefreshCw, Search, ShieldCheck, Clock } from 'lucide-react'
+import { Download, Filter, PieChart, RefreshCw, Search, Clock } from 'lucide-react'
 import { isAdmin } from '@/lib/authz'
 import { RecapChart } from './RecapChart'
 
@@ -372,7 +372,7 @@ export function RecapDashboard({
                     <p className="text-slate-600 mt-1">Récapitulatif des transactions de trésorerie pour le mois sélectionné.</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                    {(isAdmin(userRole) || userRole === 'CASHDESK') && (
+                    {isAdmin(userRole) && (
                         <a
                             href="/recap/new"
                             className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2.5 rounded-lg font-semibold hover:from-blue-700 hover:to-indigo-700 transition-all shadow-lg hover:shadow-xl"

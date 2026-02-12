@@ -4,6 +4,7 @@ import { DashboardLayout } from '@/components/DashboardLayout'
 import { TransactionForm } from '@/components/TransactionForm'
 import { LayoutDashboard, FileText, DollarSign, Users } from 'lucide-react'
 import { fr } from '@/lib/translations'
+import { isAdmin } from '@/lib/authz'
 
 export default async function NewTransactionPage() {
     const session = await auth()
@@ -12,8 +13,8 @@ export default async function NewTransactionPage() {
         redirect('/login')
     }
 
-    // Only Accounting and Cashdesk can add transactions
-    if (session.user.role !== 'ACCOUNTING' && session.user.role !== 'CASHDESK') {
+    // Recap transactions are managed by accounting/admin (cashdesk uses /caisse)
+    if (!isAdmin(session.user.role)) {
         redirect('/dashboard')
     }
 

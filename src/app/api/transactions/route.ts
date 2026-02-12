@@ -3,6 +3,9 @@ import { prisma } from '@/lib/prisma'
 import { auth } from '@/auth'
 import { transactionPayloadSchema } from '@/lib/validators'
 import { findPeriod, getMonthYear, recalcClosingBalance } from '@/lib/balance'
+import { notify } from '@/lib/notify'
+import { getDepartmentLabel } from '@/lib/departments'
+import { isAdmin } from '@/lib/authz'
 
 export async function POST(req: NextRequest) {
     try {
@@ -11,6 +14,9 @@ export async function POST(req: NextRequest) {
         if (!session) {
             return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
         }
+        if (!isAdmin(session.user.role)) {
+            return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+        }
 
         const parsed = transactionPayloadSchema.safeParse(await req.json())
         if (!parsed.success) {
@@ -18,7 +24,7 @@ export async function POST(req: NextRequest) {
         }
 
         const { date, category, responsable, recuPar, paymentMode, section, amount, description, type } = parsed.data
-        const numericAmount = typeof amount === 'number' ? amount : parseFloat(amount as any)
+        const numericAmount = Number(amount)
         const txDate = new Date(date)
         const { month, year } = getMonthYear(txDate)
 
@@ -58,6 +64,17 @@ export async function POST(req: NextRequest) {
                 details: JSON.stringify({ amount: transaction.amount, type: transaction.type, category: transaction.category })
             }
         })
+
+        // Notify creator + accounting/admin team
+        const targets = await prisma.user.findMany({
+            where: { role: { in: ['ACCOUNTING', 'SUPERADMIN', 'CEO'] } },
+            select: { id: true }
+        })
+        await notify(
+            [session.user.id, ...targets.map((u) => u.id)],
+            `Transaction cree: ${description} (${numericAmount} DA) - ${session.user.name} / ${getDepartmentLabel(session.user.role)}`,
+            { type: 'TRANSACTION', link: '/recap' }
+        )
 
         return NextResponse.json(transaction)
     } catch (error) {

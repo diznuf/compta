@@ -11,18 +11,25 @@ async function updateUser(formData: FormData) {
 
     const userId = formData.get('userId') as string
     const name = formData.get('name') as string
-    const email = formData.get('email') as string
+    const email = ((formData.get('email') as string) ?? '').trim().toLowerCase()
     const role = formData.get('role') as string
-    const password = formData.get('password') as string
+    const password = ((formData.get('password') as string) ?? '').trim()
+    const telegramChatId = ((formData.get('telegramChatId') as string) ?? '').trim()
+    const telegramEnabled = formData.get('telegramEnabled') === 'on'
 
-    const updateData: any = {
+    const updateData: {
+        name: string
+        email: string
+        role: string
+        password?: string
+    } = {
         name,
         email,
         role
     }
 
     // Only update password if provided
-    if (password && password.trim() !== '') {
+    if (password) {
         updateData.password = await bcrypt.hash(password, 10)
     }
 
@@ -30,6 +37,13 @@ async function updateUser(formData: FormData) {
         where: { id: userId },
         data: updateData
     })
+
+    await prisma.$executeRaw`
+        UPDATE users
+        SET telegramChatId = ${telegramChatId || null},
+            telegramEnabled = ${telegramChatId ? telegramEnabled : false}
+        WHERE id = ${userId}
+    `
 
     redirect('/users')
 }
@@ -69,6 +83,16 @@ export default async function EditUserPage({ params }: { params: Promise<{ id: s
         redirect('/users')
     }
 
+    const telegramData = await prisma.$queryRaw<Array<{ telegramChatId: string | null; telegramEnabled: number | boolean }>>`
+        SELECT telegramChatId, telegramEnabled
+        FROM users
+        WHERE id = ${id}
+        LIMIT 1
+    `
+
+    const userTelegramChatId = telegramData[0]?.telegramChatId ?? ''
+    const userTelegramEnabled = Boolean(telegramData[0]?.telegramEnabled)
+
     return (
         <DashboardLayout user={session.user} navigation={navigation}>
             <div className="max-w-2xl">
@@ -79,7 +103,7 @@ export default async function EditUserPage({ params }: { params: Promise<{ id: s
                 </div>
 
                 <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
-                    <h1 className="text-2xl font-bold text-slate-900 mb-6">Modifier l'utilisateur</h1>
+                    <h1 className="text-2xl font-bold text-slate-900 mb-6">Modifier l&apos;utilisateur</h1>
 
                     <form action={updateUser} className="space-y-6">
                         <input type="hidden" name="userId" value={user.id} />
@@ -130,6 +154,36 @@ export default async function EditUserPage({ params }: { params: Promise<{ id: s
                                 <option value="CEO">CEO</option>
                                 <option value="SUPERADMIN">SUPERADMIN</option>
                             </select>
+                        </div>
+
+                        <div>
+                            <label htmlFor="telegramChatId" className="block text-sm font-semibold text-slate-700 mb-2">
+                                Telegram Chat ID (optionnel)
+                            </label>
+                            <input
+                                type="text"
+                                id="telegramChatId"
+                                name="telegramChatId"
+                                defaultValue={userTelegramChatId}
+                                placeholder="Ex: 123456789"
+                                className="w-full px-4 py-3 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                            />
+                            <p className="text-sm text-slate-500 mt-1">
+                                L&apos;utilisateur doit d&apos;abord lancer le bot Telegram puis fournir son chat ID.
+                            </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="checkbox"
+                                id="telegramEnabled"
+                                name="telegramEnabled"
+                                defaultChecked={userTelegramEnabled}
+                                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                            />
+                            <label htmlFor="telegramEnabled" className="text-sm font-medium text-slate-700">
+                                Activer les notifications Telegram
+                            </label>
                         </div>
 
                         <div>

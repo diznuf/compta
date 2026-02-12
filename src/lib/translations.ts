@@ -16,7 +16,8 @@ export const fr = {
     nav: {
         dashboard: 'Tableau de bord',
         requests: 'Demandes',
-        recap: 'Récapitulatif',
+        recap: 'Recapitulatif',
+        caisse: 'Caisse',
         users: 'Utilisateurs',
     },
 
@@ -32,7 +33,7 @@ export const fr = {
         createNewRequestDesc: 'Soumettre une demande d\'achat',
         reviewRequests: 'Examiner les demandes',
         reviewRequestsDesc: 'Approuver ou rejeter les demandes en attente',
-        viewRecap: 'Voir le récapitulatif',
+        viewrecap: 'Recapitulatif',
         viewRecapDesc: 'Consulter l\'aperçu de la trésorerie',
     },
 

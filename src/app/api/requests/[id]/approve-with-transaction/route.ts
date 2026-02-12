@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { isAdmin } from '@/lib/authz'
 import { getMonthYear, findPeriod, recalcClosingBalance } from '@/lib/balance'
 import { notify } from '@/lib/notify'
+import { getDepartmentLabel } from '@/lib/departments'
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
@@ -81,10 +82,14 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         })
 
         // Notifications
-        await notify(request.requesterId, `Votre demande "${request.title}" est approuvée.`, {
-            type: 'REQUEST',
-            link: `/requests/${request.id}`
-        })
+        await notify(
+            request.requesterId,
+            `Votre demande "${request.title}" est approuvee par ${fallbackActor.name} / ${getDepartmentLabel(fallbackActor.role)}.`, 
+            {
+                type: 'REQUEST',
+                link: `/requests/${request.id}`
+            }
+        )
         await notify(fallbackActor.id, `Transaction créée pour "${request.title}" (${amount} DA)`, {
             type: 'TRANSACTION',
             link: '/recap'

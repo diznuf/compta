@@ -50,6 +50,14 @@ export default async function UsersPage() {
         }
     })
 
+    const telegramRows = await prisma.$queryRaw<Array<{ id: string; telegramChatId: string | null; telegramEnabled: number | boolean }>>`
+        SELECT id, telegramChatId, telegramEnabled
+        FROM users
+    `
+    const telegramByUserId = new Map(
+        telegramRows.map((row) => [row.id, { chatId: row.telegramChatId, enabled: Boolean(row.telegramEnabled) }])
+    )
+
     return (
         <DashboardLayout user={session.user} navigation={navigation}>
             <div className="space-y-6">
@@ -76,6 +84,7 @@ export default async function UsersPage() {
                                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Utilisateur</th>
                                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Email</th>
                                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Rôle</th>
+                                    <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Telegram</th>
                                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Demandes</th>
                                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Transactions</th>
                                     <th className="px-6 py-3 text-left text-xs font-semibold text-slate-700 uppercase tracking-wider">Date création</th>
@@ -93,6 +102,17 @@ export default async function UsersPage() {
                                             <span className="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
                                                 {user.role}
                                             </span>
+                                        </td>
+                                        <td className="px-6 py-4 text-sm text-slate-900">
+                                            {telegramByUserId.get(user.id)?.enabled && telegramByUserId.get(user.id)?.chatId ? (
+                                                <span className="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">
+                                                    Active
+                                                </span>
+                                            ) : (
+                                                <span className="inline-flex px-2 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
+                                                    Inactive
+                                                </span>
+                                            )}
                                         </td>
                                         <td className="px-6 py-4 text-sm text-slate-900">{user._count.requests}</td>
                                         <td className="px-6 py-4 text-sm text-slate-900">{user._count.transactions}</td>
