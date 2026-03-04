@@ -20,7 +20,7 @@ export default function LoginPage() {
 
         try {
             const result = await signIn('credentials', {
-                login,
+                login: login.trim(),
                 password,
                 redirect: false
             })
@@ -31,7 +31,7 @@ export default function LoginPage() {
                 router.push('/dashboard')
                 router.refresh()
             }
-        } catch (error) {
+        } catch {
             setError('Une erreur s\'est produite')
         } finally {
             setLoading(false)

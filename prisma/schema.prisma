@@ -18,6 +18,8 @@ model User {
   email         String    @unique
   password      String
   role          String
+  telegramChatId String?   @unique
+  telegramEnabled Boolean  @default(false)
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   
@@ -26,6 +28,10 @@ model User {
   transactions  Transaction[]
   activityLogs  ActivityLog[]
   closedPeriods BalancePeriod[] @relation("ClosedByUser")
+  caisseDaysCreated CaisseDay[] @relation("CaisseDayCreatedBy")
+  caisseDaysSubmitted CaisseDay[] @relation("CaisseDaySubmittedBy")
+  caisseDaysValidated CaisseDay[] @relation("CaisseDayValidatedBy")
+  caisseMovements CaisseMovement[] @relation("CaisseMovementCreatedBy")
   
   @@map("users")
 }
@@ -72,6 +78,9 @@ model Transaction {
   
   requestId       String?      @unique
   request         Request?     @relation("RequestTransaction")
+
+  sourceCaisseMovementId String? @unique
+  sourceCaisseMovement   CaisseMovement? @relation("CaisseMovementToTransaction", fields: [sourceCaisseMovementId], references: [id])
   
   createdById     String
   createdBy       User         @relation(fields: [createdById], references: [id])
@@ -80,6 +89,59 @@ model Transaction {
   updatedAt       DateTime     @updatedAt
   
   @@map("transactions")
+}
+
+model CaisseDay {
+  id              String       @id @default(cuid())
+  day             String       @unique // YYYY-MM-DD
+  date            DateTime
+  status          String       @default("OPEN") // OPEN, SUBMITTED, RETURNED_FOR_CORRECTION, VALIDATED
+  openingBalance  Float        @default(0)
+  closingBalance  Float?
+  printedAt       DateTime?
+  submittedAt     DateTime?
+  validatedAt     DateTime?
+  correctionReason String?
+
+  createdById     String
+  createdBy       User         @relation("CaisseDayCreatedBy", fields: [createdById], references: [id])
+  submittedById   String?
+  submittedBy     User?        @relation("CaisseDaySubmittedBy", fields: [submittedById], references: [id])
+  validatedById   String?
+  validatedBy     User?        @relation("CaisseDayValidatedBy", fields: [validatedById], references: [id])
+
+  movements       CaisseMovement[]
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("caisse_days")
+}
+
+model CaisseMovement {
+  id              String       @id @default(cuid())
+  date            DateTime
+  category        String
+  responsable     String
+  recuPar         String
+  paymentMode     String
+  section         String
+  amount          Float
+  description     String
+  type            String       // IN or OUT
+
+  caisseDayId     String
+  caisseDay       CaisseDay    @relation(fields: [caisseDayId], references: [id])
+
+  createdById     String
+  createdBy       User         @relation("CaisseMovementCreatedBy", fields: [createdById], references: [id])
+
+  recapTransaction Transaction? @relation("CaisseMovementToTransaction")
+
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@map("caisse_movements")
 }
 
 model BalancePeriod {

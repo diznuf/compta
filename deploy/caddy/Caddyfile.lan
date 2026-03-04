@@ -1,0 +1,12 @@
+# LAN HTTPS reverse proxy for the Next.js app running on port 3001.
+#
+# 1) Replace 192.168.1.20 with your server LAN IP OR use a local DNS name.
+# 2) Start app: npm run start:lan
+# 3) Start caddy with this file.
+
+https://192.168.100.200 {
+    tls internal
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:3001
+}
+

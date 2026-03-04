@@ -6,6 +6,7 @@ import { join } from 'path'
 import { Upload } from 'lucide-react'
 import crypto from 'crypto'
 import { notify } from '@/lib/notify'
+import { getDepartmentLabel } from '@/lib/departments'
 
 async function uploadProof(formData: FormData) {
     'use server'
@@ -76,7 +77,7 @@ async function uploadProof(formData: FormData) {
         const accounting = await prisma.user.findMany({ where: { role: { in: ['ACCOUNTING', 'SUPERADMIN'] } } })
         await notify(
             accounting.map((u) => u.id),
-            `Preuve ajoutée pour la demande "${reqRecord?.title || requestId}"`,
+            `Preuve ajoutee pour "${reqRecord?.title || requestId}" - ${session.user.name} / ${getDepartmentLabel(session.user.role)}`,
             { type: 'REQUEST', link: `/requests/${requestId}` }
         )
     }

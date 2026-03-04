@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma'
 import { auth } from '@/auth'
 import { requestPayloadSchema } from '@/lib/validators'
 import { notify } from '@/lib/notify'
+import { getDepartmentLabel } from '@/lib/departments'
 
 export async function POST(req: NextRequest) {
     try {
@@ -23,7 +24,7 @@ export async function POST(req: NextRequest) {
         // Ensure the requester exists (prevents FK constraint issues)
         const requester = await prisma.user.findUnique({
             where: { id: session.user.id },
-            select: { id: true }
+            select: { id: true, name: true, role: true }
         })
 
         if (!requester) {
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
         })
         await notify(
             accountingUsers.map((u) => u.id),
-            `Nouvelle demande d'achat: ${title} (${amount} DA)`,
+            `Nouvelle demande d'achat: ${title} (${amount} DA) - ${requester.name} / ${getDepartmentLabel(requester.role)}`,
             { type: 'REQUEST', link: `/requests/${request.id}` }
         )
 

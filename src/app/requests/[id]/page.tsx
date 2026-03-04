@@ -7,6 +7,8 @@ import { fr } from '@/lib/translations'
 import { isAdmin } from '@/lib/authz'
 import { RequestEditModal } from '@/components/RequestEditModal'
 import { ApproveRequestModal } from '@/components/ApproveRequestModal'
+import { notify } from '@/lib/notify'
+import { getDepartmentLabel } from '@/lib/departments'
 
 async function rejectRequest(requestId: string) {
     'use server'
@@ -29,13 +31,9 @@ async function rejectRequest(requestId: string) {
 
     const reqData = await prisma.request.findUnique({ where: { id: requestId }, select: { title: true, requesterId: true } })
     if (reqData) {
-        await prisma.notification.create({
-            data: {
-                userId: reqData.requesterId,
-                message: `Votre demande "${reqData.title}" a été rejetée.`,
-                type: 'REQUEST',
-                link: `/requests/${requestId}`
-            }
+        await notify(reqData.requesterId, `Votre demande "${reqData.title}" a ete rejetee par ${session.user.name} / ${getDepartmentLabel(session.user.role)}.`, {
+            type: 'REQUEST',
+            link: `/requests/${requestId}`
         })
     }
 }
