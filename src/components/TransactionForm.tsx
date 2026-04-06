@@ -4,13 +4,14 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { fr } from '@/lib/translations'
 import { categories, paymentModes, sections } from '@/lib/options'
+import { toDayKey } from '@/lib/caisse'
 
 interface TransactionFormProps {
     userId: string
 }
 
 export function TransactionForm({ userId }: TransactionFormProps) {
-    const [date, setDate] = useState(new Date().toISOString().split('T')[0])
+    const [date, setDate] = useState(toDayKey(new Date()))
     const [category, setCategory] = useState(categories[0] ?? '')
     const [responsable, setResponsable] = useState('')
     const [recuPar, setRecuPar] = useState('')
@@ -31,7 +32,7 @@ export function TransactionForm({ userId }: TransactionFormProps) {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    date: new Date(date),
+                    date,
                     category,
                     responsable,
                     recuPar,

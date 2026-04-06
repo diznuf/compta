@@ -3,6 +3,7 @@ import { auth } from '@/auth'
 import { redirect } from 'next/navigation'
 import { DashboardLayout } from '@/components/DashboardLayout'
 import { prisma } from '@/lib/prisma'
+import { computeCaisseTotals } from '@/lib/caisse-balance'
 import { CalendarDays, DollarSign, FileText, LayoutDashboard, TrendingDown, TrendingUp, Wallet } from 'lucide-react'
 import { fr } from '@/lib/translations'
 import { moveDay, toDayKey } from '@/lib/caisse'
@@ -49,6 +50,9 @@ export default async function CashierDashboardPage({ searchParams }: { searchPar
             where: { day: selectedDayKey },
             include: {
                 movements: {
+                    include: {
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                    },
                     orderBy: [{ date: 'desc' }, { createdAt: 'desc' }]
                 }
             }
@@ -57,7 +61,14 @@ export default async function CashierDashboardPage({ searchParams }: { searchPar
             orderBy: { date: 'desc' },
             take: 7,
             include: {
-                movements: { select: { amount: true, type: true } }
+                movements: {
+                    select: {
+                        amount: true,
+                        type: true,
+                        paymentMode: true,
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                    }
+                }
             }
         })
     ])
@@ -66,10 +77,8 @@ export default async function CashierDashboardPage({ searchParams }: { searchPar
     const incoming = movements.filter((movement) => movement.type === 'IN')
     const outgoing = movements.filter((movement) => movement.type === 'OUT')
 
-    const totalIn = incoming.reduce((sum, movement) => sum + movement.amount, 0)
-    const totalOut = outgoing.reduce((sum, movement) => sum + movement.amount, 0)
     const opening = selectedDay?.openingBalance ?? 0
-    const computedClosing = opening + totalIn - totalOut
+    const { totalIn, totalOut, closing: computedClosing } = computeCaisseTotals(movements, opening)
     const closing = selectedDay?.closingBalance ?? computedClosing
 
     const movementByPaymentMode = movements.reduce<Record<string, number>>((acc, movement) => {
@@ -148,6 +157,10 @@ export default async function CashierDashboardPage({ searchParams }: { searchPar
                             </div>
                         </div>
 
+                        <p className="text-xs text-slate-500">
+                            Le solde caisse et les totaux du jour ne comptent que les modes Especes et PRE FACTURE.
+                        </p>
+
                         <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
                             <h2 className="text-lg font-semibold text-slate-900 mb-3">Repartition des modes de paiement</h2>
                             <div className="flex flex-wrap gap-2">
@@ -210,8 +223,7 @@ export default async function CashierDashboardPage({ searchParams }: { searchPar
                     <div className="space-y-2">
                         {recentDays.length === 0 && <p className="text-sm text-slate-500">Aucune journee disponible.</p>}
                         {recentDays.map((day) => {
-                            const totalInForDay = day.movements.filter((movement) => movement.type === 'IN').reduce((sum, movement) => sum + movement.amount, 0)
-                            const totalOutForDay = day.movements.filter((movement) => movement.type === 'OUT').reduce((sum, movement) => sum + movement.amount, 0)
+                            const { totalIn: totalInForDay, totalOut: totalOutForDay } = computeCaisseTotals(day.movements, day.openingBalance)
                             return (
                                 <Link key={day.id} href={`?day=${day.day}`} className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 hover:bg-slate-50">
                                     <div className="flex items-center gap-2">

@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useMemo, useState } from 'react'
 import { CheckCircle2, Clock3, Printer, RotateCcw, Send } from 'lucide-react'
 import { isAdmin } from '@/lib/authz'
-import { defaultCaisseOpeningBalance, movementLabel, moveDay, toDayKey } from '@/lib/caisse'
+import { dayKeyToDate, movementLabel, moveDay, toDayKey } from '@/lib/caisse'
 
 type Role = Parameters<typeof isAdmin>[0]
 
@@ -31,6 +31,7 @@ type Movement = {
     description: string
     type: string
     recapTransaction: { id: string } | null
+    countsInBalance: boolean
 }
 
 type DayDetails = {
@@ -93,18 +94,37 @@ function formatDayLabel(day: string) {
     return new Date(`${day}T00:00:00`).toLocaleDateString('fr-FR', { weekday: 'long', day: '2-digit', month: 'long', year: 'numeric' })
 }
 
+function formatMoney(amount: number) {
+    return `${amount.toFixed(2)} DA`
+}
+
+function formatDateTime(value: string | null) {
+    if (!value) return '-'
+    return new Date(value).toLocaleString('fr-FR', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+    })
+}
+
 export function CaisseDashboard({
     userRole,
+    currentUserName,
     selectedDayKey,
     days,
     currentDay,
-    formOptions
+    formOptions,
+    defaultOpeningBalance
 }: {
     userRole: Role
+    currentUserName: string
     selectedDayKey: string
     days: DaySummary[]
     currentDay: DayDetails | null
     formOptions: FormOptions
+    defaultOpeningBalance: number
 }) {
     const [loadingAction, setLoadingAction] = useState<string | null>(null)
     const [editingMovementId, setEditingMovementId] = useState<string | null>(null)
@@ -121,12 +141,12 @@ export function CaisseDashboard({
 
     const orderedMovements = useMemo(() => {
         if (!currentDay) return []
-        return [...currentDay.movements].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime())
+        return [...currentDay.movements].sort((a, b) => dayKeyToDate(a.date).getTime() - dayKeyToDate(b.date).getTime())
     }, [currentDay])
 
     const totals = useMemo(() => {
-        const totalIn = orderedMovements.filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0)
-        const totalOut = orderedMovements.filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0)
+        const totalIn = orderedMovements.filter((m) => m.countsInBalance && m.type === 'IN').reduce((s, m) => s + m.amount, 0)
+        const totalOut = orderedMovements.filter((m) => m.countsInBalance && m.type === 'OUT').reduce((s, m) => s + m.amount, 0)
         const opening = currentDay?.openingBalance ?? 0
         return { opening, totalIn, totalOut, closing: opening + totalIn - totalOut }
     }, [orderedMovements, currentDay])
@@ -135,11 +155,49 @@ export function CaisseDashboard({
         if (!currentDay) return []
         return orderedMovements.reduce<Array<Movement & { runningBalance: number }>>((acc, m) => {
             const prev = acc.length ? acc[acc.length - 1].runningBalance : currentDay.openingBalance
-            const next = prev + (m.type === 'IN' ? m.amount : -m.amount)
+            const next = !m.countsInBalance ? prev : prev + (m.type === 'IN' ? m.amount : -m.amount)
             acc.push({ ...m, runningBalance: next })
             return acc
         }, [])
     }, [orderedMovements, currentDay])
+
+    const paymentModeBreakdown = useMemo(() => {
+        const groups = new Map<string, {
+            paymentMode: string
+            entryCount: number
+            totalIn: number
+            totalOut: number
+            countsInBalance: boolean
+        }>()
+
+        for (const movement of orderedMovements) {
+            const existing = groups.get(movement.paymentMode) ?? {
+                paymentMode: movement.paymentMode,
+                entryCount: 0,
+                totalIn: 0,
+                totalOut: 0,
+                countsInBalance: movement.countsInBalance
+            }
+
+            existing.entryCount += 1
+            existing.countsInBalance = existing.countsInBalance || movement.countsInBalance
+
+            if (movement.type === 'IN') {
+                existing.totalIn += movement.amount
+            } else {
+                existing.totalOut += movement.amount
+            }
+
+            groups.set(movement.paymentMode, existing)
+        }
+
+        return Array.from(groups.values())
+            .sort((a, b) => a.paymentMode.localeCompare(b.paymentMode, 'fr'))
+            .map((row) => ({
+                ...row,
+                net: row.totalIn - row.totalOut
+            }))
+    }, [orderedMovements])
 
     const categoryOptions = useMemo(() => withCurrentOption(formOptions.categories, movementForm.category), [formOptions.categories, movementForm.category])
     const paymentModeOptions = useMemo(() => withCurrentOption(formOptions.paymentModes, movementForm.paymentMode), [formOptions.paymentModes, movementForm.paymentMode])
@@ -196,7 +254,7 @@ export function CaisseDashboard({
             return
         }
         setLoadingAction('save-movement')
-        const payload = { ...movementForm, amount: Number(movementForm.amount), date: new Date(`${movementForm.date}T00:00:00`) }
+        const payload = { ...movementForm, amount: Number(movementForm.amount), date: movementForm.date }
         const endpoint = editingMovementId ? `/api/caisse/movements/${editingMovementId}` : `/api/caisse/days/${currentDay.id}/movements`
         const method = editingMovementId ? 'PATCH' : 'POST'
         const res = await fetch(endpoint, {
@@ -245,7 +303,120 @@ export function CaisseDashboard({
 
     return (
         <div className="space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            {currentDay && (
+                <section className="hidden print:block space-y-6 text-black">
+                    <div className="border-b-2 border-slate-900 pb-4">
+                        <div className="flex items-start justify-between gap-6">
+                            <div>
+                                <h1 className="text-2xl font-bold uppercase tracking-wide">Journal de caisse</h1>
+                                <p className="mt-2 text-sm">Journee: {formatDayLabel(currentDay.day)}</p>
+                                <p className="text-sm">Statut: {dayStatusMeta(currentDay.status).label}</p>
+                            </div>
+                            <div className="text-right text-sm">
+                                <p>Date impression: {formatDateTime(currentDay.printedAt)}</p>
+                                <p>Imprime par: {currentUserName}</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="grid grid-cols-5 gap-3">
+                        <div className="rounded-lg border border-slate-300 p-3">
+                            <div className="text-[11px] uppercase tracking-wide text-slate-500">Solde initial</div>
+                            <div className="mt-2 text-lg font-bold">{formatMoney(totals.opening)}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-300 p-3">
+                            <div className="text-[11px] uppercase tracking-wide text-slate-500">Encaissement</div>
+                            <div className="mt-2 text-lg font-bold text-emerald-700">{formatMoney(totals.totalIn)}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-300 p-3">
+                            <div className="text-[11px] uppercase tracking-wide text-slate-500">Decaissement</div>
+                            <div className="mt-2 text-lg font-bold text-rose-700">{formatMoney(totals.totalOut)}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-300 p-3">
+                            <div className="text-[11px] uppercase tracking-wide text-slate-500">Solde cloture</div>
+                            <div className="mt-2 text-lg font-bold text-indigo-700">{formatMoney(totals.closing)}</div>
+                        </div>
+                        <div className="rounded-lg border border-slate-300 p-3">
+                            <div className="text-[11px] uppercase tracking-wide text-slate-500">Ecritures</div>
+                            <div className="mt-2 text-lg font-bold">{running.length}</div>
+                        </div>
+                    </div>
+
+                    <div>
+                        <h2 className="text-lg font-semibold">Statistiques par mode de paiement</h2>
+                        <table className="mt-3 w-full border-collapse text-sm">
+                            <thead>
+                                <tr className="bg-slate-100">
+                                    <th className="border border-slate-300 px-3 py-2 text-left">Mode</th>
+                                    <th className="border border-slate-300 px-3 py-2 text-right">Ecritures</th>
+                                    <th className="border border-slate-300 px-3 py-2 text-right">Encaissement</th>
+                                    <th className="border border-slate-300 px-3 py-2 text-right">Decaissement</th>
+                                    <th className="border border-slate-300 px-3 py-2 text-right">Net</th>
+                                    <th className="border border-slate-300 px-3 py-2 text-center">Compte caisse</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {paymentModeBreakdown.map((row) => (
+                                    <tr key={row.paymentMode}>
+                                        <td className="border border-slate-300 px-3 py-2 font-medium">{row.paymentMode}</td>
+                                        <td className="border border-slate-300 px-3 py-2 text-right">{row.entryCount}</td>
+                                        <td className="border border-slate-300 px-3 py-2 text-right text-emerald-700">{formatMoney(row.totalIn)}</td>
+                                        <td className="border border-slate-300 px-3 py-2 text-right text-rose-700">{formatMoney(row.totalOut)}</td>
+                                        <td className="border border-slate-300 px-3 py-2 text-right font-semibold">{formatMoney(row.net)}</td>
+                                        <td className="border border-slate-300 px-3 py-2 text-center">{row.countsInBalance ? 'Oui' : 'Non'}</td>
+                                    </tr>
+                                ))}
+                                {paymentModeBreakdown.length === 0 && (
+                                    <tr>
+                                        <td colSpan={6} className="border border-slate-300 px-3 py-6 text-center text-slate-500">Aucune operation.</td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div>
+                        <h2 className="text-lg font-semibold">Detail des ecritures</h2>
+                        <table className="mt-3 w-full border-collapse text-xs">
+                            <thead>
+                                <tr className="bg-slate-100">
+                                    <th className="border border-slate-300 px-2 py-2 text-left">#</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-left">Date</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-left">Type</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-left">Categorie</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-left">Reference</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-left">Mode</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-right">Montant</th>
+                                    <th className="border border-slate-300 px-2 py-2 text-right">Solde</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {running.map((movement, idx) => (
+                                    <tr key={movement.id}>
+                                        <td className="border border-slate-300 px-2 py-2">{idx + 1}</td>
+                                        <td className="border border-slate-300 px-2 py-2">{dayKeyToDate(movement.date).toLocaleDateString('fr-FR')}</td>
+                                        <td className="border border-slate-300 px-2 py-2">{movementLabel(movement.type)}</td>
+                                        <td className="border border-slate-300 px-2 py-2">{movement.category}</td>
+                                        <td className="border border-slate-300 px-2 py-2">{movement.description || '-'}</td>
+                                        <td className="border border-slate-300 px-2 py-2">{movement.paymentMode}</td>
+                                        <td className={`border border-slate-300 px-2 py-2 text-right font-semibold ${movement.type === 'IN' ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                            {movement.type === 'IN' ? '+' : '-'}{formatMoney(movement.amount)}
+                                        </td>
+                                        <td className="border border-slate-300 px-2 py-2 text-right font-semibold">{formatMoney(movement.runningBalance)}</td>
+                                    </tr>
+                                ))}
+                                {running.length === 0 && (
+                                    <tr>
+                                        <td colSpan={8} className="border border-slate-300 px-2 py-6 text-center text-slate-500">Aucune ecriture pour cette journee.</td>
+                                    </tr>
+                                )}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            )}
+
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 print:hidden">
                 <div>
                     <h1 className="text-3xl font-bold text-slate-900">Caisse</h1>
                     <p className="text-slate-600 mt-1">Saisie journaliere des encaissements et decaissements.</p>
@@ -256,11 +427,11 @@ export function CaisseDashboard({
                 </div>
             </div>
 
-            <div className="text-sm text-slate-700">
+            <div className="text-sm text-slate-700 print:hidden">
                 <span className="font-semibold">Jour selectionne: </span>{formatDayLabel(selectedDayKey)}
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
+            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 print:hidden">
                 <h2 className="text-lg font-semibold text-slate-900 mb-2">Jours du mois</h2>
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm">
@@ -295,7 +466,7 @@ export function CaisseDashboard({
                     {canCreateSelectedDay ? (
                         <div className="mt-4 space-y-3">
                             <p className="text-sm text-slate-600">
-                                Le solde initial est calcule automatiquement: solde de cloture precedent, ou {defaultCaisseOpeningBalance.toFixed(2)} DA au demarrage.
+                                Le solde initial est fixe par l&apos;option admin caisse: {defaultOpeningBalance.toFixed(2)} DA.
                             </p>
                             <button onClick={createDay} disabled={loadingAction === 'create-day'} className="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-60">Creer la journee</button>
                         </div>
@@ -309,14 +480,18 @@ export function CaisseDashboard({
 
             {currentDay && (
                 <>
-                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 print:hidden">
                         <div className="bg-slate-800 text-white rounded-xl p-4"><div className="text-xs uppercase">Solde initial</div><div className="text-2xl font-bold">{totals.opening.toFixed(2)} DA</div></div>
                         <div className="bg-emerald-600 text-white rounded-xl p-4"><div className="text-xs uppercase">Encaissement</div><div className="text-2xl font-bold">{totals.totalIn.toFixed(2)} DA</div></div>
                         <div className="bg-rose-600 text-white rounded-xl p-4"><div className="text-xs uppercase">Decaissement</div><div className="text-2xl font-bold">{totals.totalOut.toFixed(2)} DA</div></div>
                         <div className="bg-indigo-600 text-white rounded-xl p-4"><div className="text-xs uppercase">Solde final</div><div className="text-2xl font-bold">{totals.closing.toFixed(2)} DA</div></div>
                     </div>
 
-                    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-wrap gap-2 items-center">
+                    <p className="text-xs text-slate-500 print:hidden">
+                        Le solde caisse, les encaissements et les decaissements ne comptent que les modes Especes et PRE FACTURE.
+                    </p>
+
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 flex flex-wrap gap-2 items-center print:hidden">
                         <span className={`inline-flex px-3 py-1 rounded-full text-xs font-semibold ${dayStatusMeta(currentDay.status).className}`}>{dayStatusMeta(currentDay.status).label}</span>
                         {currentDay.printedAt && <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-700"><Printer className="h-3 w-3" /> Imprime</span>}
                         {currentDay.correctionReason && <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-700"><RotateCcw className="h-3 w-3" /> {currentDay.correctionReason}</span>}
@@ -329,7 +504,7 @@ export function CaisseDashboard({
                     </div>
 
                     {canEditDay && (
-                        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3">
+                        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-3 print:hidden">
                             <h3 className="text-lg font-semibold text-slate-900">{editingMovementId ? 'Modifier un mouvement' : 'Ajouter un mouvement'}</h3>
                             {!hasAllMovementOptions && (
                                 <p className="text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
@@ -358,10 +533,10 @@ export function CaisseDashboard({
                                         <option key={section} value={section}>{section}</option>
                                     ))}
                                 </select>
-                                <input placeholder="Responsable" value={movementForm.responsable} onChange={(e) => setMovementForm((v) => ({ ...v, responsable: e.target.value }))} className="border border-slate-300 rounded-lg px-3 py-2" />
+                                <input placeholder="Responsable (optionnel)" value={movementForm.responsable} onChange={(e) => setMovementForm((v) => ({ ...v, responsable: e.target.value }))} className="border border-slate-300 rounded-lg px-3 py-2" />
                                 <input placeholder="Recu par" value={movementForm.recuPar} onChange={(e) => setMovementForm((v) => ({ ...v, recuPar: e.target.value }))} className="border border-slate-300 rounded-lg px-3 py-2" />
                             </div>
-                            <textarea placeholder="Description" value={movementForm.description} onChange={(e) => setMovementForm((v) => ({ ...v, description: e.target.value }))} className="w-full border border-slate-300 rounded-lg px-3 py-2" rows={2} />
+                            <textarea placeholder="N° OR ou N° Facture" value={movementForm.description} onChange={(e) => setMovementForm((v) => ({ ...v, description: e.target.value }))} className="w-full border border-slate-300 rounded-lg px-3 py-2" rows={2} />
                             <div className="flex gap-2">
                                 <button onClick={saveMovement} disabled={loadingAction === 'save-movement' || !hasAllMovementOptions} className="px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 disabled:opacity-60">Enregistrer</button>
                                 {editingMovementId && <button onClick={resetMovementForm} className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50">Annuler</button>}
@@ -369,7 +544,7 @@ export function CaisseDashboard({
                         </div>
                     )}
 
-                    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                    <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden print:hidden">
                         <div className="overflow-x-auto">
                             <table className="w-full text-sm">
                                 <thead className="bg-slate-100 text-slate-700 uppercase text-xs font-semibold">
@@ -393,14 +568,14 @@ export function CaisseDashboard({
                                     {running.map((m, idx) => (
                                         <tr key={m.id} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                                             <td className="px-3 py-2">{idx + 1}</td>
-                                            <td className="px-3 py-2">{new Date(m.date).toLocaleDateString('fr-FR')}</td>
+                                            <td className="px-3 py-2">{dayKeyToDate(m.date).toLocaleDateString('fr-FR')}</td>
                                             <td className="px-3 py-2"><span className={`inline-flex px-2 py-1 rounded-full text-xs font-semibold ${m.type === 'IN' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}>{movementLabel(m.type)}</span></td>
                                             <td className="px-3 py-2">{m.category}</td>
                                             <td className="px-3 py-2">{m.description}</td>
                                             <td className={`px-3 py-2 font-semibold ${m.type === 'IN' ? 'text-emerald-700' : 'text-rose-700'}`}>{m.type === 'IN' ? '+' : '-'}{m.amount.toFixed(2)} DA</td>
                                             <td className="px-3 py-2">{m.paymentMode}</td>
                                             <td className="px-3 py-2">{m.section}</td>
-                                            <td className="px-3 py-2">{m.responsable}</td>
+                                            <td className="px-3 py-2">{m.responsable || '-'}</td>
                                             <td className="px-3 py-2">{m.recuPar}</td>
                                             <td className="px-3 py-2 font-semibold">{m.runningBalance.toFixed(2)} DA</td>
                                             {canEditDay && (
@@ -420,7 +595,7 @@ export function CaisseDashboard({
                 </>
             )}
 
-            <div className="text-xs text-slate-500 inline-flex items-center gap-1">
+            <div className="text-xs text-slate-500 inline-flex items-center gap-1 print:hidden">
                 <Clock3 className="h-3 w-3" />
                 Journees validees en lecture seule pour la caisse.
             </div>

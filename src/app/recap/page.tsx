@@ -6,6 +6,7 @@ import { LayoutDashboard, FileText, DollarSign, Users, Settings } from 'lucide-r
 import { fr } from '@/lib/translations'
 import { RecapDashboard } from '@/components/RecapDashboard'
 import { isAdmin } from '@/lib/authz'
+import { toDayKey } from '@/lib/caisse'
 
 export default async function RecapPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string }> }) {
     const session = await auth()
@@ -76,7 +77,7 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
 
     const serialized = transactions.map((t) => ({
         ...t,
-        date: t.date.toISOString(),
+        date: toDayKey(t.date),
         createdAt: t.createdAt.toISOString(),
         updatedAt: t.updatedAt.toISOString(),
         createdBy: { name: t.createdBy.name }

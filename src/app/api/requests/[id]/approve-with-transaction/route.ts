@@ -5,6 +5,8 @@ import { isAdmin } from '@/lib/authz'
 import { getMonthYear, findPeriod, recalcClosingBalance } from '@/lib/balance'
 import { notify } from '@/lib/notify'
 import { getDepartmentLabel } from '@/lib/departments'
+import { resolvePaymentModeSnapshot } from '@/lib/payment-mode-store'
+import { parseBusinessDateInput } from '@/lib/caisse'
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
@@ -15,7 +17,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         const { id } = await params
         const body = await req.json()
-        const { date, amount, category, paymentMode, section, description, type, recuPar } = body || {}
+        const { date, amount, category, paymentMode, section, description, recuPar } = body || {}
 
         if (!date || !amount || !category || !paymentMode || !section || !description) {
             return NextResponse.json({ error: 'Missing fields' }, { status: 400 })
@@ -30,9 +32,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             return NextResponse.json({ error: 'Only pending requests can be approved' }, { status: 400 })
         }
 
-        const txDate = new Date(date)
+        const txDate = parseBusinessDateInput(date)
         const { month, year } = getMonthYear(txDate)
         const period = await findPeriod(month, year)
+        const paymentModeSelection = await resolvePaymentModeSnapshot(paymentMode)
         if (!period) {
             return NextResponse.json({ error: 'Aucun solde initial pour ce mois. Créez la période d’abord.' }, { status: 400 })
         }
@@ -52,7 +55,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 category,
                 responsable: fallbackActor.name || 'Admin',
                 recuPar: recuPar || request.requester?.name || '',
-                paymentMode,
+                paymentMode: paymentModeSelection.paymentMode,
+                paymentModeId: paymentModeSelection.paymentModeId,
                 section,
                 amount: parseFloat(amount),
                 description,

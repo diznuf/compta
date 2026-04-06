@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { dayKeyToDate, toDayKey } from '@/lib/caisse'
 
 type Req = {
     id: string
@@ -19,13 +20,13 @@ export function ApproveRequestModal({ request, requesterName }: { request: Req; 
     const [open, setOpen] = useState(false)
     const [submitting, setSubmitting] = useState(false)
     const [form, setForm] = useState({
-        date: new Date().toISOString().split('T')[0],
+        date: toDayKey(new Date()),
         amount: request.amount.toString(),
         category: request.category,
         paymentMode: request.preferredPaymentMode || 'ESPECES',
         section: sections[0],
         description: `[DEMANDE] ${request.title}`,
-        type: 'OUT' as 'OUT'
+        type: 'OUT' as const
     })
 
     const submit = async (e: React.FormEvent) => {
@@ -48,7 +49,7 @@ export function ApproveRequestModal({ request, requesterName }: { request: Req; 
         if (res.ok) {
             setSubmitting(false)
             setOpen(false)
-            const d = new Date(form.date)
+            const d = dayKeyToDate(form.date)
             const month = d.getMonth()
             const year = d.getFullYear()
             router.push(`/recap?month=${month}&year=${year}`)

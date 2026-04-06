@@ -3,6 +3,8 @@ import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
 import { isAdmin } from '@/lib/authz'
 import { findPeriod, getMonthYear, recalcClosingBalance } from '@/lib/balance'
+import { computeCaisseTotals } from '@/lib/caisse-balance'
+import { toDayKey } from '@/lib/caisse'
 import { notify } from '@/lib/notify'
 import { getDepartmentLabel } from '@/lib/departments'
 
@@ -18,7 +20,10 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
             include: {
                 createdBy: { select: { id: true, role: true, name: true } },
                 movements: {
-                    include: { recapTransaction: { select: { id: true } } }
+                    include: {
+                        recapTransaction: { select: { id: true } },
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                    }
                 }
             }
         })
@@ -33,9 +38,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
             return NextResponse.json({ error: 'Cashdesk print is required before validation' }, { status: 400 })
         }
 
-        const totalIn = day.movements.filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0)
-        const totalOut = day.movements.filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0)
-        const closingBalance = day.openingBalance + totalIn - totalOut
+        const { closing } = computeCaisseTotals(day.movements, day.openingBalance)
+        const closingBalance = closing
 
         const pendingMovements = day.movements.filter((m) => !m.recapTransaction)
         const movementPeriod = new Map<string, string>()
@@ -47,13 +51,13 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
             const period = await findPeriod(month, year)
             if (!period) {
                 return NextResponse.json(
-                    { error: `Missing balance period for ${movement.date.toISOString().slice(0, 10)}.` },
+                    { error: `Missing balance period for ${toDayKey(movement.date)}.` },
                     { status: 400 }
                 )
             }
             if (period.status === 'CLOSED' && session.user.role !== 'SUPERADMIN') {
                 return NextResponse.json(
-                    { error: `Balance period for ${movement.date.toISOString().slice(0, 10)} is closed.` },
+                    { error: `Balance period for ${toDayKey(movement.date)} is closed.` },
                     { status: 403 }
                 )
             }
@@ -72,6 +76,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
                         responsable: movement.responsable,
                         recuPar: movement.recuPar,
                         paymentMode: movement.paymentMode,
+                        paymentModeId: movement.paymentModeId,
                         section: movement.section,
                         amount: movement.amount,
                         description: movement.description,

@@ -23,7 +23,7 @@ export const transactionPayloadSchema = z.object({
 export const transactionUpdateSchema = z.object({
     date: z.union([z.string(), z.date()]).optional(),
     category: z.string().min(1).optional(),
-    responsable: z.string().min(1).optional(),
+    responsable: z.string().optional(),
     recuPar: z.string().min(1).optional(),
     paymentMode: z.string().min(1).optional(),
     section: z.string().min(1).optional(),
@@ -62,7 +62,7 @@ export const caisseDayCreateSchema = z.object({
 export const caisseMovementPayloadSchema = z.object({
     date: z.union([z.string(), z.date()]),
     category: z.string().min(1),
-    responsable: z.string().min(1),
+    responsable: z.string(),
     recuPar: z.string().min(1),
     paymentMode: z.string().min(1),
     section: z.string().min(1),
@@ -74,7 +74,7 @@ export const caisseMovementPayloadSchema = z.object({
 export const caisseMovementUpdateSchema = z.object({
     date: z.union([z.string(), z.date()]).optional(),
     category: z.string().min(1).optional(),
-    responsable: z.string().min(1).optional(),
+    responsable: z.string().optional(),
     recuPar: z.string().min(1).optional(),
     paymentMode: z.string().min(1).optional(),
     section: z.string().min(1).optional(),
