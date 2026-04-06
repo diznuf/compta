@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
-import { canAccessCaisse, dayKeyToDate, defaultCaisseOpeningBalance, toDayKey } from '@/lib/caisse'
+import { canAccessCaisse, dayKeyToDate, toDayKey } from '@/lib/caisse'
+import { computeCaisseTotals } from '@/lib/caisse-balance'
 import { caisseDayCreateSchema } from '@/lib/validators'
+import { getCaisseOpeningBalanceSetting } from '@/lib/caisse-settings'
 
 export async function GET(req: NextRequest) {
     try {
@@ -32,15 +34,19 @@ export async function GET(req: NextRequest) {
             include: {
                 createdBy: { select: { id: true, name: true } },
                 movements: {
-                    select: { amount: true, type: true }
+                    select: {
+                        amount: true,
+                        type: true,
+                        paymentMode: true,
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                    }
                 }
             },
             orderBy: { date: 'desc' }
         })
 
         const result = days.map((d) => {
-            const totalIn = d.movements.filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0)
-            const totalOut = d.movements.filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0)
+            const { totalIn, totalOut } = computeCaisseTotals(d.movements, d.openingBalance)
             return {
                 id: d.id,
                 day: d.day,
@@ -92,15 +98,7 @@ export async function POST(req: NextRequest) {
         }
 
         const date = dayKeyToDate(day)
-        const latest = await prisma.caisseDay.findFirst({
-            where: {
-                date: { lt: date },
-                closingBalance: { not: null }
-            },
-            orderBy: { date: 'desc' },
-            select: { closingBalance: true }
-        })
-        const resolvedOpeningBalance = latest?.closingBalance ?? defaultCaisseOpeningBalance
+        const resolvedOpeningBalance = await getCaisseOpeningBalanceSetting()
 
         const created = await prisma.caisseDay.create({
             data: {

@@ -25,6 +25,16 @@ export function dayKeyToDate(day: string) {
     return new Date(`${day}T00:00:00`)
 }
 
+export function parseBusinessDateInput(value: string | Date) {
+    if (value instanceof Date) {
+        return dayKeyToDate(toDayKey(value))
+    }
+
+    const trimmed = String(value).trim()
+    const dayKey = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : toDayKey(new Date(trimmed))
+    return dayKeyToDate(dayKey)
+}
+
 export function moveDay(day: string, offset: number) {
     const current = dayKeyToDate(day)
     current.setDate(current.getDate() + offset)

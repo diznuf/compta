@@ -20,6 +20,8 @@ model User {
   role          String
   telegramChatId String?   @unique
   telegramEnabled Boolean  @default(false)
+  isActive      Boolean   @default(true)
+  deactivatedAt DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   
@@ -67,6 +69,8 @@ model Transaction {
   responsable     String
   recuPar         String
   paymentMode     String
+  paymentModeId   String?
+  paymentModeRef  PaymentMode? @relation("TransactionPaymentMode", fields: [paymentModeId], references: [id], onDelete: SetNull)
   section         String
   amount          Float
   description     String
@@ -125,6 +129,8 @@ model CaisseMovement {
   responsable     String
   recuPar         String
   paymentMode     String
+  paymentModeId   String?
+  paymentModeRef  PaymentMode? @relation("CaisseMovementPaymentMode", fields: [paymentModeId], references: [id], onDelete: SetNull)
   section         String
   amount          Float
   description     String
@@ -199,9 +205,13 @@ model Category {
 }
 
 model PaymentMode {
-  id        String   @id @default(cuid())
-  name      String   @unique
-  createdAt DateTime @default(now())
+  id                     String           @id @default(cuid())
+  name                   String           @unique
+  code                   String           @unique
+  countsInCaisseBalance  Boolean          @default(false)
+  createdAt              DateTime         @default(now())
+  transactions           Transaction[]    @relation("TransactionPaymentMode")
+  caisseMovements        CaisseMovement[] @relation("CaisseMovementPaymentMode")
   
   @@map("payment_modes")
 }
@@ -212,4 +222,14 @@ model Section {
   createdAt DateTime @default(now())
   
   @@map("sections")
+}
+
+model AppSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("app_settings")
 }

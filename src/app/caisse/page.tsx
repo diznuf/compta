@@ -5,7 +5,9 @@ import { CaisseDashboard } from '@/components/CaisseDashboard'
 import { prisma } from '@/lib/prisma'
 import { canAccessCaisse, toDayKey } from '@/lib/caisse'
 import { isAdmin } from '@/lib/authz'
+import { computeCaisseTotals, movementCountsInBalance } from '@/lib/caisse-balance'
 import { getCaisseFormOptions } from '@/lib/caisse-options'
+import { getCaisseOpeningBalanceSetting } from '@/lib/caisse-settings'
 import { LayoutDashboard, FileText, DollarSign, Users, Settings } from 'lucide-react'
 import { fr } from '@/lib/translations'
 
@@ -26,7 +28,7 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
     const monthStart = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1)
     const monthEnd = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 1)
 
-    const [days, currentDay, formOptions] = await Promise.all([
+    const [days, currentDay, formOptions, defaultOpeningBalance] = await Promise.all([
         prisma.caisseDay.findMany({
             where: {
                 date: {
@@ -35,7 +37,14 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
                 }
             },
             include: {
-                movements: { select: { amount: true, type: true } }
+                movements: {
+                    select: {
+                        amount: true,
+                        type: true,
+                        paymentMode: true,
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                    }
+                }
             },
             orderBy: { date: 'desc' }
         }),
@@ -47,13 +56,15 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
                 validatedBy: { select: { id: true, name: true } },
                 movements: {
                     include: {
-                        recapTransaction: { select: { id: true } }
+                        recapTransaction: { select: { id: true } },
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
                     },
                     orderBy: [{ date: 'asc' }, { createdAt: 'asc' }]
                 }
             }
         }),
-        getCaisseFormOptions()
+        getCaisseFormOptions(),
+        getCaisseOpeningBalanceSetting()
     ])
 
     const navigation = [
@@ -69,8 +80,7 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
     }
 
     const daySummaries = days.map((d) => {
-        const totalIn = d.movements.filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0)
-        const totalOut = d.movements.filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0)
+        const { totalIn, totalOut } = computeCaisseTotals(d.movements, d.openingBalance)
         return {
             id: d.id,
             day: d.day,
@@ -89,7 +99,8 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
             printedAt: currentDay.printedAt?.toISOString() ?? null,
             movements: currentDay.movements.map((m) => ({
                 ...m,
-                date: m.date.toISOString()
+                date: toDayKey(m.date),
+                countsInBalance: movementCountsInBalance(m)
             }))
         }
         : null
@@ -99,10 +110,12 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
             <CaisseDashboard
                 key={selectedDayKey}
                 userRole={session.user.role}
+                currentUserName={session.user.name}
                 selectedDayKey={selectedDayKey}
                 days={daySummaries}
                 currentDay={currentDaySerialized}
                 formOptions={formOptions}
+                defaultOpeningBalance={defaultOpeningBalance}
             />
         </DashboardLayout>
     )

@@ -1,12 +1,13 @@
 import { prisma } from '../src/lib/prisma'
 import bcrypt from 'bcryptjs'
 import { categories, paymentModes, sections } from '../src/lib/options'
+import { defaultCountsInCaisseBalance, defaultPaymentModeCode } from '../src/lib/payment-modes'
 
 async function main() {
     // Users
     const adminPassword = await bcrypt.hash('admin123', 10)
     const userPassword = await bcrypt.hash('user123', 10)
-    const superadmin = await prisma.user.upsert({
+    await prisma.user.upsert({
         where: { email: 'admin@company.com' },
         update: {},
         create: {
@@ -18,7 +19,7 @@ async function main() {
         }
     })
 
-    const accounting = await prisma.user.upsert({
+    await prisma.user.upsert({
         where: { email: 'accounting@company.com' },
         update: {},
         create: {
@@ -30,7 +31,7 @@ async function main() {
         }
     })
 
-    const cashier = await prisma.user.upsert({
+    await prisma.user.upsert({
         where: { email: 'cashdesk@company.com' },
         update: {},
         create: {
@@ -42,7 +43,7 @@ async function main() {
         }
     })
 
-    const magasin = await prisma.user.upsert({
+    await prisma.user.upsert({
         where: { email: 'magasin@company.com' },
         update: {},
         create: {
@@ -54,7 +55,7 @@ async function main() {
         }
     })
 
-    const genRes = await prisma.user.upsert({
+    await prisma.user.upsert({
         where: { email: 'genresources@company.com' },
         update: {},
         create: {
@@ -66,7 +67,7 @@ async function main() {
         }
     })
 
-    const ceo = await prisma.user.upsert({
+    await prisma.user.upsert({
         where: { email: 'ceo@company.com' },
         update: {},
         create: {
@@ -83,7 +84,17 @@ async function main() {
         await prisma.category.upsert({ where: { name }, update: {}, create: { name } })
     }
     for (const name of paymentModes) {
-        await prisma.paymentMode.upsert({ where: { name }, update: {}, create: { name } })
+        await prisma.paymentMode.upsert({
+            where: { name },
+            update: {
+                countsInCaisseBalance: defaultCountsInCaisseBalance(name)
+            },
+            create: {
+                name,
+                code: defaultPaymentModeCode(name),
+                countsInCaisseBalance: defaultCountsInCaisseBalance(name)
+            }
+        })
     }
     for (const name of sections) {
         await prisma.section.upsert({ where: { name }, update: {}, create: { name } })

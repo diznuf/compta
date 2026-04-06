@@ -1,8 +1,9 @@
 ﻿'use client'
 
 import { useMemo, useState } from 'react'
-import { Download, Filter, PieChart, RefreshCw, Search, Clock } from 'lucide-react'
+import { ChevronDown, ChevronRight, Clock, Download, ExternalLink, Filter, PieChart, RefreshCw, Search } from 'lucide-react'
 import { isAdmin } from '@/lib/authz'
+import { dayKeyToDate } from '@/lib/caisse'
 import { RecapChart } from './RecapChart'
 
 type Role = Parameters<typeof isAdmin>[0]
@@ -19,9 +20,33 @@ type Transaction = {
     description: string
     type: 'IN' | 'OUT' | string
     status?: string
+    sourceCaisseMovementId?: string | null
     createdBy: { name: string }
 }
 type EditableTransaction = Transaction & { balancePeriodId?: string }
+type RunningTransaction = Transaction & { runningBalance: number }
+
+type VisibleRow =
+    | {
+        kind: 'transaction'
+        transaction: RunningTransaction
+    }
+    | {
+        kind: 'caisse-day'
+        dayKey: string
+        monthLabel: string
+        transactions: RunningTransaction[]
+        totalIn: number
+        totalOut: number
+        runningBalance: number
+    }
+
+type BreakdownItem = {
+    cat: string
+    val: number
+    pct: number
+    color: string
+}
 
 type Filters = {
     type?: 'IN' | 'OUT'
@@ -34,6 +59,124 @@ type Filters = {
 
 const monthLabels = ['janv', 'févr', 'mars', 'avr', 'mai', 'juin', 'juil', 'août', 'sept', 'oct', 'nov', 'déc']
 const typeLabels: Record<'IN' | 'OUT', string> = { IN: 'Entrée', OUT: 'Sortie' }
+const palette = ['#0ea5e9', '#6366f1', '#22c55e', '#f97316', '#eab308', '#ef4444', '#14b8a6', '#9333ea']
+
+function getDayKey(date: string) {
+    return date.slice(0, 10)
+}
+
+function toBusinessDate(date: string) {
+    return dayKeyToDate(getDayKey(date))
+}
+
+function isCaisseTransaction(transaction: Transaction) {
+    return !!transaction.sourceCaisseMovementId
+}
+
+function buildBreakdown(list: Transaction[]) {
+    const map = new Map<string, number>()
+    list.forEach((transaction) => {
+        map.set(transaction.category, (map.get(transaction.category) || 0) + transaction.amount)
+    })
+    const entries = Array.from(map.entries())
+    const total = entries.reduce((sum, [, value]) => sum + value, 0) || 1
+
+    return entries
+        .map(([cat, val]) => ({ cat, val, pct: Math.round((Math.abs(val) / total) * 1000) / 10 }))
+        .sort((a, b) => b.val - a.val)
+        .slice(0, 8)
+}
+
+function ChartBlock({
+    title,
+    data,
+    chartType,
+    onChartTypeChange
+}: {
+    title: string
+    data: BreakdownItem[]
+    chartType: 'donut' | 'line' | 'bars'
+    onChartTypeChange: (value: 'donut' | 'line' | 'bars') => void
+}) {
+    const trimmed = data.slice(0, 6)
+
+    return (
+        <div className="rounded-[28px] border border-slate-200 bg-white/92 p-5 shadow-sm">
+            <div className="mb-4 flex items-center justify-between">
+                <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
+                <div className="flex items-center gap-2 text-xs text-slate-500">
+                    <button
+                        onClick={() => onChartTypeChange('donut')}
+                        className={`rounded-full px-3 py-1.5 font-semibold ${chartType === 'donut' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                        Donut
+                    </button>
+                    <button
+                        onClick={() => onChartTypeChange('line')}
+                        className={`rounded-full px-3 py-1.5 font-semibold ${chartType === 'line' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                        Courbe
+                    </button>
+                    <button
+                        onClick={() => onChartTypeChange('bars')}
+                        className={`rounded-full px-3 py-1.5 font-semibold ${chartType === 'bars' ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}
+                    >
+                        Barres
+                    </button>
+                </div>
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <div className="lg:col-span-2">
+                    {chartType === 'bars' ? (
+                        <div className="space-y-3">
+                            {trimmed.length === 0 && <p className="text-sm text-slate-500">Pas de données</p>}
+                            {trimmed.map((item) => (
+                                <div key={item.cat} className="space-y-1">
+                                    <div className="flex items-center justify-between">
+                                        <div className="flex items-center gap-2">
+                                            <span className="h-3 w-3 rounded-sm" style={{ background: item.color }} />
+                                            <span className="text-sm font-medium text-slate-900">{item.cat}</span>
+                                        </div>
+                                        <div className="text-sm text-slate-700">
+                                            {item.val.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
+                                            <span className="text-xs text-slate-500 ml-2">({item.pct}%)</span>
+                                        </div>
+                                    </div>
+                                    <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
+                                        <div
+                                            className="h-2 rounded-full"
+                                            style={{
+                                                width: `${Math.min(item.pct, 100)}%`,
+                                                background: `linear-gradient(135deg, ${item.color}, ${item.color}cc)`
+                                            }}
+                                        />
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    ) : (
+                        <RecapChart data={trimmed.map((item) => ({ cat: item.cat, val: item.val, pct: item.pct }))} chartType={chartType === 'line' ? 'line' : 'donut'} />
+                    )}
+                </div>
+                <div className="space-y-2">
+                    {trimmed.map((item) => (
+                        <div key={item.cat} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-3 py-2.5">
+                            <div className="flex items-center gap-2">
+                                <span className="h-3 w-3 rounded-sm" style={{ background: item.color }} />
+                                <span className="text-sm font-semibold text-slate-900">{item.cat}</span>
+                            </div>
+                            <div className="text-right">
+                                <div className="text-sm text-slate-800">{item.val.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
+                                <div className="text-xs text-slate-500">{item.pct}%</div>
+                            </div>
+                        </div>
+                    ))}
+                    {trimmed.length === 0 && <p className="text-sm text-slate-500">Pas de données</p>}
+                </div>
+            </div>
+        </div>
+    )
+}
 
 export function RecapDashboard({
     transactions,
@@ -61,6 +204,7 @@ export function RecapDashboard({
     const [editingTx, setEditingTx] = useState<EditableTransaction | null>(null)
     const [editSubmitting, setEditSubmitting] = useState(false)
     const [confirmModal, setConfirmModal] = useState(false)
+    const [expandedCaisseDays, setExpandedCaisseDays] = useState<string[]>([])
 
     const effectiveOpening = openingBalance ?? 0
     const computedCurrentBalance =
@@ -80,7 +224,7 @@ export function RecapDashboard({
         const categories = new Set<string>()
 
         transactions.forEach((t) => {
-            const d = new Date(t.date)
+            const d = toBusinessDate(t.date)
             months.add(monthLabels[d.getMonth()])
             paymentModes.add(t.paymentMode)
             sections.add(t.section)
@@ -144,7 +288,7 @@ export function RecapDashboard({
             if (filters.paymentMode && t.paymentMode !== filters.paymentMode) return false
             if (filters.section && t.section !== filters.section) return false
             if (filters.month) {
-                const m = monthLabels[new Date(t.date).getMonth()]
+                const m = monthLabels[toBusinessDate(t.date).getMonth()]
                 if (m !== filters.month) return false
             }
             if (filters.category && t.category !== filters.category) return false
@@ -162,20 +306,69 @@ export function RecapDashboard({
         [filtered]
     )
 
-    const sorted = useMemo(
-        () => [...filtered].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()),
-        [filtered]
-    )
+    const sorted = useMemo(() => {
+        return [...filtered].sort((a, b) => {
+            const dateDiff = toBusinessDate(a.date).getTime() - toBusinessDate(b.date).getTime()
+            if (dateDiff !== 0) return dateDiff
+
+            if (isCaisseTransaction(a) !== isCaisseTransaction(b)) {
+                return isCaisseTransaction(a) ? -1 : 1
+            }
+
+            return a.id.localeCompare(b.id)
+        })
+    }, [filtered])
 
     const running = useMemo(() => {
-        let balance = effectiveOpening
-        return sorted.map((t) => {
-            if (t.category !== 'SOLD OVERTURE') {
-                balance += t.type === 'IN' ? t.amount : -t.amount
-            }
-            return { ...t, runningBalance: balance }
-        })
+        return sorted.reduce<{ balance: number; items: RunningTransaction[] }>(
+            (acc, transaction) => {
+                const nextBalance =
+                    transaction.category !== 'SOLD OVERTURE'
+                        ? acc.balance + (transaction.type === 'IN' ? transaction.amount : -transaction.amount)
+                        : acc.balance
+
+                return {
+                    balance: nextBalance,
+                    items: [...acc.items, { ...transaction, runningBalance: nextBalance }]
+                }
+            },
+            { balance: effectiveOpening, items: [] }
+        ).items
     }, [sorted, effectiveOpening])
+
+    const visibleRows = useMemo<VisibleRow[]>(() => {
+        const rows: VisibleRow[] = []
+
+        for (const transaction of running) {
+            if (!isCaisseTransaction(transaction)) {
+                rows.push({ kind: 'transaction', transaction })
+                continue
+            }
+
+            const dayKey = getDayKey(transaction.date)
+            const previous = rows[rows.length - 1]
+
+            if (previous?.kind === 'caisse-day' && previous.dayKey === dayKey) {
+                previous.transactions.push(transaction)
+                previous.totalIn += transaction.type === 'IN' ? transaction.amount : 0
+                previous.totalOut += transaction.type === 'OUT' ? transaction.amount : 0
+                previous.runningBalance = transaction.runningBalance
+                continue
+            }
+
+            rows.push({
+                kind: 'caisse-day',
+                dayKey,
+                monthLabel: monthLabels[toBusinessDate(transaction.date).getMonth()],
+                transactions: [transaction],
+                totalIn: transaction.type === 'IN' ? transaction.amount : 0,
+                totalOut: transaction.type === 'OUT' ? transaction.amount : 0,
+                runningBalance: transaction.runningBalance
+            })
+        }
+
+        return rows
+    }, [running])
 
     const totals = useMemo(() => {
         const totalIn = filteredForCalc.filter((t) => t.type === 'IN').reduce((sum, t) => sum + t.amount, 0)
@@ -188,21 +381,6 @@ export function RecapDashboard({
         }
     }, [filteredForCalc, effectiveOpening])
 
-    const palette = ['#0ea5e9', '#6366f1', '#22c55e', '#f97316', '#eab308', '#ef4444', '#14b8a6', '#9333ea']
-
-    const buildBreakdown = (list: typeof filtered) => {
-        const map = new Map<string, number>()
-        list.forEach((t) => {
-            map.set(t.category, (map.get(t.category) || 0) + t.amount)
-        })
-        const entries = Array.from(map.entries())
-        const total = entries.reduce((s, [, v]) => s + v, 0) || 1
-        return entries
-            .map(([cat, val]) => ({ cat, val, pct: Math.round((Math.abs(val) / total) * 1000) / 10 }))
-            .sort((a, b) => b.val - a.val)
-            .slice(0, 8)
-    }
-
     const inTx = filteredForCalc.filter((t) => t.type === 'IN')
     const outTx = filteredForCalc.filter((t) => t.type === 'OUT')
 
@@ -211,100 +389,11 @@ export function RecapDashboard({
 
     const [chartType, setChartType] = useState<'donut' | 'line' | 'bars'>('donut')
 
-    const ChartBlock = ({
-        title,
-        data
-    }: {
-        title: string
-        data: { cat: string; val: number; pct: number; color: string }[]
-    }) => {
-        const trimmed = data.slice(0, 6)
-        return (
-            <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-                <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-lg font-semibold text-slate-900">{title}</h3>
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
-                        <button
-                            onClick={() => setChartType('donut')}
-                            className={`px-2 py-1 rounded-md font-semibold ${chartType === 'donut' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
-                        >
-                            Donut
-                        </button>
-                        <button
-                            onClick={() => setChartType('line')}
-                            className={`px-2 py-1 rounded-md font-semibold ${chartType === 'line' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
-                        >
-                            Courbe
-                        </button>
-                        <button
-                            onClick={() => setChartType('bars')}
-                            className={`px-2 py-1 rounded-md font-semibold ${chartType === 'bars' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-700'}`}
-                        >
-                            Barres
-                        </button>
-                    </div>
-                </div>
-                <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                    <div className="lg:col-span-2">
-                        {chartType === 'bars' ? (
-                            <div className="space-y-3">
-                                {trimmed.length === 0 && <p className="text-sm text-slate-500">Pas de données</p>}
-                                {trimmed.map((c) => (
-                                    <div key={c.cat} className="space-y-1">
-                                        <div className="flex items-center justify-between">
-                                            <div className="flex items-center gap-2">
-                                                <span className="h-3 w-3 rounded-sm" style={{ background: c.color }} />
-                                                <span className="text-sm font-medium text-slate-900">{c.cat}</span>
-                                            </div>
-                                            <div className="text-sm text-slate-700">
-                                                {c.val.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
-                                                <span className="text-xs text-slate-500 ml-2">({c.pct}%)</span>
-                                            </div>
-                                        </div>
-                                        <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                                            <div
-                                                className="h-2 rounded-full"
-                                                style={{
-                                                    width: `${Math.min(c.pct, 100)}%`,
-                                                    background: `linear-gradient(135deg, ${c.color}, ${c.color}cc)`
-                                                }}
-                                            />
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <RecapChart
-                                data={trimmed.map(({ color, ...rest }) => rest)}
-                                chartType={chartType === 'line' ? 'line' : 'donut'}
-                            />
-                        )}
-                    </div>
-                    <div className="space-y-2">
-                        {trimmed.map((c) => (
-                            <div key={c.cat} className="flex items-center justify-between border border-slate-200 rounded-lg px-3 py-2">
-                                <div className="flex items-center gap-2">
-                                    <span className="h-3 w-3 rounded-sm" style={{ background: c.color }} />
-                                    <span className="text-sm font-semibold text-slate-900">{c.cat}</span>
-                                </div>
-                                <div className="text-right">
-                                    <div className="text-sm text-slate-800">{c.val.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
-                                    <div className="text-xs text-slate-500">{c.pct}%</div>
-                                </div>
-                            </div>
-                        ))}
-                        {trimmed.length === 0 && <p className="text-sm text-slate-500">Pas de données</p>}
-                    </div>
-                </div>
-            </div>
-        )
-    }
-
     const exportCsv = () => {
         if (!filtered.length) return
         const header = ['Date', 'Type', 'Catégorie', 'Description', 'Montant', 'Mode', 'Section', 'Responsable', 'Reçu par']
         const rows = filtered.map((t) => [
-            new Date(t.date).toLocaleDateString('fr-FR'),
+            toBusinessDate(t.date).toLocaleDateString('fr-FR'),
             typeLabels[t.type as 'IN' | 'OUT'] || t.type,
             t.category,
             t.description,
@@ -325,6 +414,11 @@ export function RecapDashboard({
     }
 
     const resetFilters = () => setFilters({})
+    const toggleCaisseDay = (dayKey: string) => {
+        setExpandedCaisseDays((current) =>
+            current.includes(dayKey) ? current.filter((value) => value !== dayKey) : [...current, dayKey]
+        )
+    }
 
     const canEditTransactions = isAdmin(userRole) || userRole === 'ACCOUNTING'
     const periodClosedForUser = periodStatus === 'CLOSED' && userRole !== 'SUPERADMIN'
@@ -366,50 +460,58 @@ export function RecapDashboard({
 
     return (
         <div className="space-y-6">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-                <div>
-                    <h1 className="text-3xl font-bold text-slate-900">Récapitulatif de trésorerie</h1>
-                    <p className="text-slate-600 mt-1">Récapitulatif des transactions de trésorerie pour le mois sélectionné.</p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
+            <div className="overflow-hidden rounded-[30px] border border-slate-200 bg-[radial-gradient(circle_at_top_left,_rgba(20,184,166,0.14),_transparent_28%),radial-gradient(circle_at_bottom_right,_rgba(245,158,11,0.12),_transparent_22%),linear-gradient(135deg,_rgba(255,255,255,0.98),_rgba(240,249,255,0.98))] px-6 py-6 shadow-sm lg:px-8">
+                <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="max-w-3xl">
+                        <div className="inline-flex items-center gap-2 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-teal-800">
+                            <PieChart className="h-3.5 w-3.5" />
+                            Recap tresorerie
+                        </div>
+                        <h1 className="mt-4 text-3xl font-semibold text-slate-900 lg:text-4xl">Recapitulatif de tresorerie</h1>
+                        <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+                            Vue mensuelle des mouvements, des journees caisse groupees et de l etat de cloture de la periode selectionnee.
+                        </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
                     {isAdmin(userRole) && (
                         <a
                             href="/recap/new"
-                            className="inline-flex items-center gap-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-4 py-2.5 rounded-lg font-semibold hover:from-blue-700 hover:to-indigo-700 transition-all shadow-lg hover:shadow-xl"
+                            className="inline-flex items-center gap-2 rounded-2xl bg-[linear-gradient(135deg,_#0f766e,_#0f172a)] px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-teal-900/20 transition hover:translate-y-[-1px]"
                         >
                             + Ajouter une transaction
                         </a>
                     )}
                     <button
                         onClick={exportCsv}
-                        className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-slate-700 font-medium hover:bg-slate-50"
+                        className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white/90 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-white"
                     >
                         <Download className="h-4 w-4" />
                         Export CSV
                     </button>
                 </div>
+                </div>
             </div>
 
             {periodStatus === 'UNSET' && isAdmin(userRole) && (
-                <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-[28px] border border-amber-200 bg-amber-50 p-5 text-amber-900 shadow-sm">
                     <div>
                         <p className="font-semibold">Aucune période trouvée pour ce mois.</p>
-                        <p className="text-sm">Créez le solde initial avant d'ajouter des transactions.</p>
+                        <p className="text-sm">Créez le solde initial avant d&apos;ajouter des transactions.</p>
                     </div>
                     <button
                         onClick={handleCreatePeriod}
                         disabled={periodActionLoading}
-                        className="px-4 py-2 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700 disabled:opacity-60"
+                        className="rounded-2xl bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60"
                     >
                         Définir le solde initial
                     </button>
                 </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3 rounded-[28px] border border-slate-200 bg-white/85 px-5 py-4 shadow-sm">
                 <div className="flex items-center gap-2 text-sm text-slate-700">
                     <span className="font-semibold">Mois affiché :</span>
-                    <span className="inline-flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-1 font-semibold">
+                    <span className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1.5 font-semibold">
                         {(month !== undefined && year !== undefined)
                             ? new Date(year, month, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
                             : 'En cours'}
@@ -427,13 +529,13 @@ export function RecapDashboard({
                             <>
                                 <a
                                     href={prevHref}
-                                    className="px-3 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                                    className="rounded-full border border-slate-200 px-3 py-1.5 text-slate-700 hover:border-teal-300 hover:text-teal-800"
                                 >
                                     Mois précédent
                                 </a>
                                 <a
                                     href={nextHref}
-                                    className="px-3 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"
+                                    className="rounded-full border border-slate-200 px-3 py-1.5 text-slate-700 hover:border-teal-300 hover:text-teal-800"
                                 >
                                     Mois suivant
                                 </a>
@@ -445,7 +547,7 @@ export function RecapDashboard({
 
             {pendingCounts && pendingCounts.pendingProof > 0 && (
                 <div className="flex flex-wrap gap-3">
-                    <span className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-orange-100 text-orange-800 text-sm font-semibold">
+                    <span className="inline-flex items-center gap-2 rounded-2xl border border-orange-200 bg-orange-50 px-4 py-3 text-sm font-semibold text-orange-800">
                         <Clock className="h-4 w-4" />
                         {pendingCounts.pendingProof} en attente de preuve
                     </span>
@@ -453,7 +555,7 @@ export function RecapDashboard({
             )}
 
             {isAdmin(userRole) && periodStatus !== 'UNSET' && (
-                <div className="flex flex-wrap items-center gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div className="flex flex-wrap items-center gap-3 rounded-[28px] border border-slate-200 bg-white/85 p-4 shadow-sm">
                     <span className="text-sm text-slate-700">
                         Statut : <strong>{periodStatus === 'OPEN' ? 'Ouvert' : 'Clôturé'}</strong>  Solde actuel :{' '}
                         <strong>{computedCurrentBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</strong>
@@ -465,7 +567,7 @@ export function RecapDashboard({
                         <button
                             onClick={handleClosePeriod}
                             disabled={periodActionLoading}
-                            className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-60"
+                            className="rounded-2xl bg-[linear-gradient(135deg,_#0f172a,_#0f766e)] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-95 disabled:opacity-60"
                         >
                             Clôturer le mois
                         </button>
@@ -474,9 +576,9 @@ export function RecapDashboard({
             )}
 
             {/* Filters */}
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 space-y-3">
+            <div className="rounded-[28px] border border-slate-200 bg-white/92 p-5 shadow-sm space-y-4">
                 <div className="flex items-center gap-2 text-slate-700 font-semibold">
-                    <Filter className="h-4 w-4" />
+                    <Filter className="h-4 w-4 text-teal-700" />
                     Filtres rapides
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -485,20 +587,20 @@ export function RecapDashboard({
                     <FilterGroup label="Catégorie" options={options.categories} value={filters.category} onSelect={(v) => setFilters((f) => ({ ...f, category: v }))} />
                     <FilterGroup label="Mode de paiement" options={options.paymentModes} value={filters.paymentMode} onSelect={(v) => setFilters((f) => ({ ...f, paymentMode: v }))} />
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative min-w-[260px] flex-1">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                         <input
                             type="text"
                             value={filters.search || ''}
                             onChange={(e) => setFilters((f) => ({ ...f, search: e.target.value || undefined }))}
-                            className="pl-9 pr-3 py-2 rounded-lg border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-3 pl-10 pr-4 text-sm text-slate-900 outline-none transition focus:border-teal-400 focus:ring-4 focus:ring-teal-100"
                             placeholder="Recherche (description, responsable, reÃ§u par)..."
                         />
                     </div>
                     <button
                         onClick={resetFilters}
-                        className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 text-slate-700 text-sm hover:bg-slate-50"
+                        className="inline-flex items-center gap-2 rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                     >
                         <RefreshCw className="h-4 w-4" />
                         Réinitialiser
@@ -507,24 +609,24 @@ export function RecapDashboard({
             </div>
 
             {/* Summary + chart */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-gradient-to-r from-slate-600 to-slate-800 text-white rounded-xl shadow-lg p-5 space-y-2">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-[28px] border border-slate-200 bg-[linear-gradient(135deg,_#0f172a,_#1e293b)] p-5 text-white shadow-sm space-y-2">
                     <div className="text-sm font-semibold uppercase tracking-wide">Solde initial</div>
                     <div className="text-3xl font-bold">{totals.opening.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
                     <div className="text-xs text-slate-100 opacity-80">Défini manuellement</div>
                 </div>
-                <div className="bg-gradient-to-r from-sky-500 to-indigo-600 text-white rounded-xl shadow-lg p-5 space-y-2">
+                <div className="rounded-[28px] border border-emerald-200 bg-emerald-50 p-5 shadow-sm space-y-2">
                     <div className="text-sm font-semibold uppercase tracking-wide">Total des Entrées</div>
-                    <div className="text-3xl font-bold">{totals.totalIn.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
+                    <div className="text-3xl font-bold text-slate-900">{totals.totalIn.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
                 </div>
-                <div className="bg-gradient-to-r from-rose-500 to-orange-500 text-white rounded-xl shadow-lg p-5 space-y-2">
+                <div className="rounded-[28px] border border-rose-200 bg-rose-50 p-5 shadow-sm space-y-2">
                     <div className="text-sm font-semibold uppercase tracking-wide">Total des Sorties</div>
-                    <div className="text-3xl font-bold">{totals.totalOut.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
+                    <div className="text-3xl font-bold text-slate-900">{totals.totalOut.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
                 </div>
-                <div className="bg-gradient-to-r from-emerald-500 to-cyan-600 text-white rounded-xl shadow-lg p-5 space-y-2">
-                    <div className="text-sm font-semibold uppercase tracking-wide">Solde actuel</div>
-                    <div className="text-3xl font-bold">{totals.balance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
-                    <div className="text-xs text-white/80">
+                <div className="rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm space-y-2">
+                    <div className="text-sm font-semibold uppercase tracking-wide text-slate-600">Solde actuel</div>
+                    <div className="text-3xl font-bold text-slate-900">{totals.balance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
+                    <div className="text-xs text-slate-500">
                         Statut :{' '}
                         <span className="font-semibold">
                             {periodStatus === 'OPEN' ? 'Ouvert' : periodStatus === 'CLOSED' ? 'ClÃ´turÃ©' : 'Non dÃ©fini'}
@@ -533,11 +635,11 @@ export function RecapDashboard({
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 lg:col-span-3">
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+                <div className="rounded-[28px] border border-slate-200 bg-white/92 p-5 shadow-sm lg:col-span-3">
                     <div className="flex items-center justify-between mb-3">
                         <div className="flex items-center gap-2">
-                            <PieChart className="h-4 w-4 text-blue-600" />
+                            <PieChart className="h-4 w-4 text-teal-700" />
                             <h3 className="text-lg font-semibold text-slate-900">Mode de paiement</h3>
                         </div>
                     </div>
@@ -547,7 +649,7 @@ export function RecapDashboard({
                                 .filter((t) => t.paymentMode === mode)
                                 .reduce((s, t) => s + (t.type === 'IN' ? t.amount : -t.amount), 0)
                             return (
-                                <div key={mode} className="flex items-center justify-between border border-slate-200 rounded-lg px-3 py-2 bg-slate-50">
+                                <div key={mode} className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
                                     <span className="text-sm font-medium text-slate-800">{mode}</span>
                                     <span className="text-sm text-slate-700">{total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</span>
                                 </div>
@@ -557,16 +659,19 @@ export function RecapDashboard({
                     </div>
                 </div>
                 <div className="lg:col-span-3 grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    <ChartBlock title="Entrées par catégorie" data={breakdownIn} />
-                    <ChartBlock title="Sorties par catégorie" data={breakdownOut} />
+                    <ChartBlock title="Entrées par catégorie" data={breakdownIn} chartType={chartType} onChartTypeChange={setChartType} />
+                    <ChartBlock title="Sorties par catégorie" data={breakdownOut} chartType={chartType} onChartTypeChange={setChartType} />
                 </div>
             </div>
 
             {/* Table */}
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+            <div className="overflow-hidden rounded-[28px] border border-slate-200 bg-white/95 shadow-sm">
+                <div className="border-b border-slate-200 bg-[linear-gradient(135deg,_rgba(20,184,166,0.08),_rgba(15,23,42,0.02))] px-5 py-4 text-sm text-slate-700">
+                    Les transactions issues de la caisse sont regroupees par journee. Ouvrez le detail ou la journee caisse pour verifier chaque operation.
+                </div>
                 <div className="overflow-x-auto">
                     <table className="w-full text-sm">
-                        <thead className="bg-slate-100 text-slate-700 uppercase text-xs font-semibold tracking-wide">
+                        <thead className="bg-slate-100/90 text-slate-700 uppercase text-xs font-semibold tracking-wide">
                             <tr>
                                 <th className="px-3 py-3 text-left">Ref</th>
                                 <th className="px-3 py-3 text-left">Mois</th>
@@ -584,54 +689,181 @@ export function RecapDashboard({
                             </tr>
                         </thead>
                         <tbody>
-                            {running.length === 0 && (
+                            {visibleRows.length === 0 && (
                                 <tr>
-                                    <td colSpan={12} className="px-4 py-10 text-center text-slate-500">
+                                    <td colSpan={canEditTransactions ? 13 : 12} className="px-4 py-10 text-center text-slate-500">
                                         Aucune transaction pour ces filtres.
                                     </td>
                                 </tr>
                             )}
-            {running.map((t, idx) => {
-                const month = monthLabels[new Date(t.date).getMonth()]
-                const isOut = t.type === 'OUT'
-                const rowColor =
-                    t.status === 'PENDING_PROOF' ? 'bg-orange-50' :
-                        t.status === 'FINALIZED' ? 'bg-emerald-50' :
-                            idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'
-                return (
-                    <tr key={t.id} className={rowColor}>
-                        <td className="px-3 py-2 text-slate-800">{idx + 1}</td>
-                        <td className="px-3 py-2 text-slate-800">{month}</td>
-                        <td className="px-3 py-2 text-slate-800">{new Date(t.date).toLocaleDateString('fr-FR')}</td>
-                        <td className="px-3 py-2">
-                            <span className={`inline-flex px-2 py-1 rounded-full text-xs font-semibold ${isOut ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
-                                                {typeLabels[t.type as 'IN' | 'OUT'] || t.type}
+                            {visibleRows.flatMap((row, idx) => {
+                                if (row.kind === 'transaction') {
+                                    const t = row.transaction
+                                    const monthLabel = monthLabels[toBusinessDate(t.date).getMonth()]
+                                    const isOut = t.type === 'OUT'
+                                    const rowColor =
+                                        t.status === 'PENDING_PROOF'
+                                            ? 'bg-orange-50'
+                                            : t.status === 'FINALIZED'
+                                                ? 'bg-emerald-50'
+                                                : idx % 2 === 0
+                                                    ? 'bg-white'
+                                                    : 'bg-slate-50'
+
+                                    return [
+                                        <tr key={t.id} className={`${rowColor} border-b border-slate-100`}>
+                                            <td className="px-3 py-2 text-slate-800">{idx + 1}</td>
+                                            <td className="px-3 py-2 text-slate-800">{monthLabel}</td>
+                                            <td className="px-3 py-2 text-slate-800">{toBusinessDate(t.date).toLocaleDateString('fr-FR')}</td>
+                                            <td className="px-3 py-2">
+                                                <span className={`inline-flex px-2 py-1 rounded-full text-xs font-semibold ${isOut ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                                                    {typeLabels[t.type as 'IN' | 'OUT'] || t.type}
+                                                </span>
+                                            </td>
+                                            <td className="px-3 py-2 text-slate-800">{t.category}</td>
+                                            <td className="px-3 py-2 text-slate-700">{t.description}</td>
+                                            <td className={`px-3 py-2 font-semibold ${isOut ? 'text-red-600' : 'text-green-600'}`}>
+                                                {isOut ? '-' : '+'}{t.amount.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
+                                            </td>
+                                            <td className="px-3 py-2 text-slate-800">{t.paymentMode}</td>
+                                            <td className="px-3 py-2 text-slate-800">{t.section}</td>
+                                            <td className="px-3 py-2 text-slate-800">{t.responsable || '-'}</td>
+                                            <td className="px-3 py-2 text-slate-800">{t.recuPar}</td>
+                                            <td className="px-3 py-2 text-slate-900 font-semibold">{t.runningBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</td>
+                                            {canEditTransactions && (
+                                                <td className="px-3 py-2 text-right">
+                                                    <button
+                                                        disabled={periodClosedForUser}
+                                                        onClick={() => startEdit(t)}
+                                                        className="rounded-full border border-transparent px-3 py-1 text-sm font-semibold text-teal-700 hover:border-teal-200 hover:bg-teal-50 disabled:text-slate-400"
+                                                    >
+                                                        Modifier
+                                                    </button>
+                                                </td>
+                                            )}
+                                        </tr>
+                                    ]
+                                }
+
+                                const isExpanded = expandedCaisseDays.includes(row.dayKey)
+                                const dayLabel = new Date(`${row.dayKey}T00:00:00`).toLocaleDateString('fr-FR')
+                                const net = row.totalIn - row.totalOut
+
+                                return [
+                                    <tr key={`caisse-${row.dayKey}`} className="border-b border-sky-100 bg-sky-50/80">
+                                        <td className="px-3 py-3 text-slate-800 font-semibold">{idx + 1}</td>
+                                        <td className="px-3 py-3 text-slate-800">{row.monthLabel}</td>
+                                        <td className="px-3 py-3 text-slate-800">{dayLabel}</td>
+                                        <td className="px-3 py-3">
+                                            <span className="inline-flex px-2 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-700">
+                                                Journee caisse
                                             </span>
                                         </td>
-                                        <td className="px-3 py-2 text-slate-800">{t.category}</td>
-                                        <td className="px-3 py-2 text-slate-700">{t.description}</td>
-                                        <td className={`px-3 py-2 font-semibold ${isOut ? 'text-red-600' : 'text-green-600'}`}>
-                                            {isOut ? '-' : '+'}{t.amount.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
+                                        <td className="px-3 py-3 text-slate-800">CAISSE</td>
+                                        <td className="px-3 py-3 text-slate-700">
+                                            <div className="font-semibold text-slate-900">{row.transactions.length} operation(s)</div>
+                                            <div className="text-xs text-slate-500">
+                                                Encaissements {row.totalIn.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA / Decaissements {row.totalOut.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
+                                            </div>
                                         </td>
-                                        <td className="px-3 py-2 text-slate-800">{t.paymentMode}</td>
-                                        <td className="px-3 py-2 text-slate-800">{t.section}</td>
-                        <td className="px-3 py-2 text-slate-800">{t.responsable}</td>
-                        <td className="px-3 py-2 text-slate-800">{t.recuPar}</td>
-                        <td className="px-3 py-2 text-slate-900 font-semibold">{t.runningBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</td>
-                        {canEditTransactions && (
-                            <td className="px-3 py-2 text-right">
-                                <button
-                                    disabled={periodClosedForUser}
-                                    onClick={() => startEdit(t)}
-                                    className="text-blue-600 hover:text-blue-800 text-sm font-semibold disabled:text-slate-400"
-                                >
-                                    Modifier
-                                </button>
-                            </td>
-                        )}
-                    </tr>
-                )
-            })}
+                                        <td className={`px-3 py-3 font-semibold ${net < 0 ? 'text-red-600' : 'text-green-600'}`}>
+                                            {net < 0 ? '' : '+'}{net.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
+                                        </td>
+                                        <td className="px-3 py-3 text-slate-800">Multiple</td>
+                                        <td className="px-3 py-3 text-slate-800">Multiple</td>
+                                        <td className="px-3 py-3 text-slate-800">-</td>
+                                        <td className="px-3 py-3 text-slate-800">-</td>
+                                        <td className="px-3 py-3 text-slate-900 font-semibold">{row.runningBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</td>
+                                        {canEditTransactions && (
+                                            <td className="px-3 py-3">
+                                                <div className="flex flex-wrap items-center gap-2">
+                                                    <button
+                                                        onClick={() => toggleCaisseDay(row.dayKey)}
+                                                        className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-white px-3 py-1.5 text-sm font-semibold text-sky-700 hover:bg-sky-100"
+                                                    >
+                                                        {isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                                                        Details
+                                                    </button>
+                                                    <a
+                                                        href={`/caisse?day=${row.dayKey}`}
+                                                        target="_blank"
+                                                        rel="noreferrer"
+                                                        className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                                                    >
+                                                        <ExternalLink className="h-4 w-4" />
+                                                        Voir journee
+                                                    </a>
+                                                </div>
+                                            </td>
+                                        )}
+                                    </tr>,
+                                    isExpanded ? (
+                                        <tr key={`caisse-${row.dayKey}-details`} className="bg-sky-50/40">
+                                            <td colSpan={canEditTransactions ? 13 : 12} className="px-4 py-4">
+                                                <div className="overflow-hidden rounded-[22px] border border-sky-100 bg-white">
+                                                    <div className="overflow-x-auto">
+                                                        <table className="w-full text-xs">
+                                                            <thead className="bg-slate-50 text-slate-600 uppercase">
+                                                                <tr>
+                                                                    <th className="px-3 py-2 text-left">Ref</th>
+                                                                    <th className="px-3 py-2 text-left">Date</th>
+                                                                    <th className="px-3 py-2 text-left">Type</th>
+                                                                    <th className="px-3 py-2 text-left">Categorie</th>
+                                                                    <th className="px-3 py-2 text-left">Description</th>
+                                                                    <th className="px-3 py-2 text-left">Montant</th>
+                                                                    <th className="px-3 py-2 text-left">Mode</th>
+                                                                    <th className="px-3 py-2 text-left">Section</th>
+                                                                    <th className="px-3 py-2 text-left">Responsable</th>
+                                                                    <th className="px-3 py-2 text-left">Recu par</th>
+                                                                    <th className="px-3 py-2 text-left">Solde</th>
+                                                                    {canEditTransactions && <th className="px-3 py-2 text-left">Actions</th>}
+                                                                </tr>
+                                                            </thead>
+                                                                <tbody>
+                                                                    {row.transactions.map((transaction, detailIndex) => {
+                                                                        const isOut = transaction.type === 'OUT'
+                                                                        return (
+                                                                            <tr key={transaction.id} className={`${detailIndex % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'} border-b border-slate-100`}>
+                                                                                <td className="px-3 py-2 text-slate-800">{detailIndex + 1}</td>
+                                                                                <td className="px-3 py-2 text-slate-800">{toBusinessDate(transaction.date).toLocaleDateString('fr-FR')}</td>
+                                                                                <td className="px-3 py-2">
+                                                                                <span className={`inline-flex px-2 py-1 rounded-full text-[11px] font-semibold ${isOut ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>
+                                                                                    {typeLabels[transaction.type as 'IN' | 'OUT'] || transaction.type}
+                                                                                </span>
+                                                                            </td>
+                                                                            <td className="px-3 py-2 text-slate-800">{transaction.category}</td>
+                                                                            <td className="px-3 py-2 text-slate-700">{transaction.description}</td>
+                                                                            <td className={`px-3 py-2 font-semibold ${isOut ? 'text-red-600' : 'text-green-600'}`}>
+                                                                                {isOut ? '-' : '+'}{transaction.amount.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA
+                                                                            </td>
+                                                                            <td className="px-3 py-2 text-slate-800">{transaction.paymentMode}</td>
+                                                                            <td className="px-3 py-2 text-slate-800">{transaction.section}</td>
+                                                                            <td className="px-3 py-2 text-slate-800">{transaction.responsable || '-'}</td>
+                                                                            <td className="px-3 py-2 text-slate-800">{transaction.recuPar}</td>
+                                                                            <td className="px-3 py-2 text-slate-900 font-semibold">{transaction.runningBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</td>
+                                                                            {canEditTransactions && (
+                                                                                <td className="px-3 py-2 text-right">
+                                                                                    <button
+                                                                                        disabled={periodClosedForUser}
+                                                                                        onClick={() => startEdit(transaction)}
+                                                                                        className="rounded-full border border-transparent px-3 py-1 text-sm font-semibold text-teal-700 hover:border-teal-200 hover:bg-teal-50 disabled:text-slate-400"
+                                                                                    >
+                                                                                        Modifier
+                                                                                    </button>
+                                                                                </td>
+                                                                            )}
+                                                                        </tr>
+                                                                    )
+                                                                })}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ) : null
+                                ]
+                            })}
                         </tbody>
                     </table>
                 </div>
@@ -688,8 +920,8 @@ export function RecapDashboard({
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-slate-700 mb-1">Responsable</label>
-                                    <input name="responsable" defaultValue={editingTx.responsable} className="w-full border rounded-lg px-3 py-2" required />
+                                    <label className="block text-sm font-medium text-slate-700 mb-1">Responsable (optionnel)</label>
+                                    <input name="responsable" defaultValue={editingTx.responsable} className="w-full border rounded-lg px-3 py-2" />
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-slate-700 mb-1">Reçu par</label>
@@ -719,7 +951,7 @@ export function RecapDashboard({
                             Solde actuel : <strong>{computedCurrentBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</strong>
                         </p>
                         <p className="text-sm text-slate-600">
-                            Cette action fige le mois et reporte le solde en "SOLD OVERTURE" sur le mois suivant.
+                            Cette action fige le mois et reporte le solde en &quot;SOLD OVERTURE&quot; sur le mois suivant.
                         </p>
                         <div className="flex items-center justify-end gap-3">
                             <button
@@ -740,34 +972,6 @@ export function RecapDashboard({
                 </div>
             )}
 
-            {confirmModal && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
-                    <div className="bg-white rounded-xl shadow-2xl w-full max-w-lg p-6 space-y-4">
-                        <h3 className="text-lg font-semibold text-slate-900">Clôturer le mois</h3>
-                        <p className="text-sm text-slate-700">
-                            Solde actuel : <strong>{computedCurrentBalance.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</strong>
-                        </p>
-                        <p className="text-sm text-slate-600">
-                            Cette action fige le mois et reporte le solde en "SOLD OVERTURE" sur le mois suivant.
-                        </p>
-                        <div className="flex items-center justify-end gap-3">
-                            <button
-                                onClick={() => setConfirmModal(false)}
-                                className="px-4 py-2 rounded-lg border border-slate-200 text-slate-700"
-                            >
-                                Annuler
-                            </button>
-                            <button
-                                onClick={handleClosePeriod}
-                                disabled={periodActionLoading}
-                                className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700 disabled:opacity-60"
-                            >
-                                Confirmer
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
         </div>
     )
 }
@@ -786,8 +990,8 @@ function FilterGroup({
     display?: (v: string) => string
 }) {
     return (
-        <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-500 uppercase">{label}</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-[22px] border border-slate-200 bg-slate-50 p-3">
+            <span className="text-xs font-semibold text-slate-500 uppercase tracking-[0.18em]">{label}</span>
             <div className="flex flex-wrap gap-2">
                 {options.map((opt) => {
                     const active = value === opt
@@ -795,7 +999,7 @@ function FilterGroup({
                         <button
                             key={opt}
                             onClick={() => onSelect(active ? undefined : opt)}
-                            className={`px-3 py-1.5 rounded-lg text-sm font-semibold transition-all border ${active ? 'bg-blue-600 text-white border-blue-600 shadow-md' : 'border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700'}`}
+                            className={`rounded-full border px-3 py-1.5 text-sm font-semibold transition-all ${active ? 'border-slate-900 bg-slate-900 text-white shadow-sm' : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:text-teal-800'}`}
                         >
                             {display ? display(opt) : opt}
                         </button>

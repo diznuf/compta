@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start -H 0.0.0.0 -p 3001",
     "start:lan": "next start -H 0.0.0.0 -p 3001",
+    "seed:caisse-print-demo": "node scripts/seed-caisse-print-demo.mjs",
     "telegram:updates": "node scripts/telegram-get-updates.mjs",
     "lint": "eslint"
   },

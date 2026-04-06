@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@/auth'
 import { prisma } from '@/lib/prisma'
-import { canAccessCaisse, canEditCaisse, toDayKey } from '@/lib/caisse'
+import { canAccessCaisse, canEditCaisse, parseBusinessDateInput, toDayKey } from '@/lib/caisse'
+import { recalcCaisseDayClosingBalance } from '@/lib/caisse-day-balance'
 import { caisseMovementPayloadSchema } from '@/lib/validators'
 import { findInvalidCaisseOption, getCaisseFormOptions } from '@/lib/caisse-options'
+import { resolvePaymentModeSnapshot } from '@/lib/payment-mode-store'
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
@@ -48,7 +50,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             return NextResponse.json({ error: 'Invalid payload', issues: parsed.error.issues }, { status: 400 })
         }
 
-        const movementDate = new Date(parsed.data.date)
+        const movementDate = parseBusinessDateInput(parsed.data.date)
         const movementDayKey = toDayKey(movementDate)
         if (movementDayKey !== day.day) {
             return NextResponse.json({ error: 'Movement date must match the selected caisse day' }, { status: 400 })
@@ -67,13 +69,16 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
             return NextResponse.json({ error: invalidOptionError }, { status: 400 })
         }
 
+        const paymentModeSelection = await resolvePaymentModeSnapshot(parsed.data.paymentMode)
+
         const movement = await prisma.caisseMovement.create({
             data: {
                 date: movementDate,
                 category: parsed.data.category,
                 responsable: parsed.data.responsable,
                 recuPar: parsed.data.recuPar,
-                paymentMode: parsed.data.paymentMode,
+                paymentMode: paymentModeSelection.paymentMode,
+                paymentModeId: paymentModeSelection.paymentModeId,
                 section: parsed.data.section,
                 amount: Number(parsed.data.amount),
                 description: parsed.data.description,
@@ -93,6 +98,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
                 details: JSON.stringify({ day: day.day, amount: movement.amount, type: movement.type })
             }
         })
+
+        await recalcCaisseDayClosingBalance(day.id)
 
         return NextResponse.json(movement)
     } catch (error) {

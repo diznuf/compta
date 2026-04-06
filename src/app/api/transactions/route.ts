@@ -6,6 +6,8 @@ import { findPeriod, getMonthYear, recalcClosingBalance } from '@/lib/balance'
 import { notify } from '@/lib/notify'
 import { getDepartmentLabel } from '@/lib/departments'
 import { isAdmin } from '@/lib/authz'
+import { resolvePaymentModeSnapshot } from '@/lib/payment-mode-store'
+import { parseBusinessDateInput } from '@/lib/caisse'
 
 export async function POST(req: NextRequest) {
     try {
@@ -25,8 +27,9 @@ export async function POST(req: NextRequest) {
 
         const { date, category, responsable, recuPar, paymentMode, section, amount, description, type } = parsed.data
         const numericAmount = Number(amount)
-        const txDate = new Date(date)
+        const txDate = parseBusinessDateInput(date)
         const { month, year } = getMonthYear(txDate)
+        const paymentModeSelection = await resolvePaymentModeSnapshot(paymentMode)
 
         const period = await findPeriod(month, year)
         if (!period) {
@@ -42,7 +45,8 @@ export async function POST(req: NextRequest) {
                 category,
                 responsable,
                 recuPar,
-                paymentMode,
+                paymentMode: paymentModeSelection.paymentMode,
+                paymentModeId: paymentModeSelection.paymentModeId,
                 section,
                 amount: numericAmount,
                 description,
@@ -67,7 +71,7 @@ export async function POST(req: NextRequest) {
 
         // Notify creator + accounting/admin team
         const targets = await prisma.user.findMany({
-            where: { role: { in: ['ACCOUNTING', 'SUPERADMIN', 'CEO'] } },
+            where: { role: { in: ['ACCOUNTING', 'SUPERADMIN'] } },
             select: { id: true }
         })
         await notify(

@@ -26,6 +26,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 // Find user by username OR email
                 let user = await prisma.user.findFirst({
                     where: {
+                        isActive: true,
                         OR: [
                             { email: rawLogin },
                             { username: rawLogin }
@@ -37,6 +38,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 if (!user && normalizedLogin !== rawLogin) {
                     user = await prisma.user.findFirst({
                         where: {
+                            isActive: true,
                             OR: [
                                 { email: normalizedLogin },
                                 { username: normalizedLogin }

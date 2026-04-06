@@ -5,6 +5,8 @@ import { isAdmin } from '@/lib/authz'
 import { transactionUpdateSchema } from '@/lib/validators'
 import { getMonthYear, recalcClosingBalance } from '@/lib/balance'
 import { notify } from '@/lib/notify'
+import { resolvePaymentModeSnapshot } from '@/lib/payment-mode-store'
+import { parseBusinessDateInput } from '@/lib/caisse'
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
     try {
@@ -44,7 +46,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
         // Prevent moving to another month
         if (updates.date) {
-            const newDate = new Date(updates.date)
+            const newDate = parseBusinessDateInput(updates.date)
             const { month, year } = getMonthYear(newDate)
             const { month: oldM, year: oldY } = getMonthYear(new Date(tx.date))
             if (month !== oldM || year !== oldY) {
@@ -53,9 +55,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
             updates.date = newDate
         }
 
+        const paymentModeSelection = updates.paymentMode !== undefined
+            ? await resolvePaymentModeSnapshot(updates.paymentMode)
+            : null
+
         const updated = await prisma.transaction.update({
             where: { id },
-            data: updates
+            data: {
+                ...updates,
+                paymentMode: paymentModeSelection?.paymentMode ?? updates.paymentMode,
+                paymentModeId: paymentModeSelection ? paymentModeSelection.paymentModeId : undefined
+            }
         })
 
         if (tx.balancePeriodId) {
