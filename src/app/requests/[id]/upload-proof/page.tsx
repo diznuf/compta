@@ -1,12 +1,19 @@
 ﻿import { auth } from '@/auth'
 import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/prisma'
-import { mkdir, writeFile } from 'fs/promises'
+import { rename, stat, unlink, writeFile } from 'fs/promises'
 import { join } from 'path'
 import { Upload } from 'lucide-react'
 import crypto from 'crypto'
 import { notify } from '@/lib/notify'
 import { getDepartmentLabel } from '@/lib/departments'
+import {
+    MAX_PROOF_FILE_SIZE,
+    buildProofPublicPath,
+    ensureProofUploadsDir,
+    extensionFromProofMime,
+    isAllowedProofMime
+} from '@/lib/proof-storage'
 
 async function uploadProof(formData: FormData) {
     'use server'
@@ -24,27 +31,38 @@ async function uploadProof(formData: FormData) {
         return
     }
 
-    // Basic validation
-    const MAX_FILE_SIZE = 10 * 1024 * 1024 // 10MB
-    const allowedTypes = ['application/pdf', 'image/png', 'image/jpeg']
-
-    if (file.size > MAX_FILE_SIZE || !allowedTypes.includes(file.type)) {
+    // Validation
+    if (file.size <= 0 || file.size > MAX_PROOF_FILE_SIZE || !isAllowedProofMime(file.type)) {
         redirect(`/requests/${requestId}`)
     }
 
-    // Create uploads directory if it doesn't exist
-    const uploadsDir = join(process.cwd(), 'public', 'uploads', 'proofs')
-    await mkdir(uploadsDir, { recursive: true })
-
-    // Generate unique filename
     const bytes = await file.arrayBuffer()
     const buffer = Buffer.from(bytes)
-    const ext = file.name.includes('.') ? file.name.split('.').pop() : 'bin'
+
+    // Defensive checks against empty/truncated payloads on unstable clients/networks.
+    if (!buffer.length || buffer.length !== file.size) {
+        redirect(`/requests/${requestId}`)
+    }
+
+    const uploadsDir = await ensureProofUploadsDir()
+    const ext = extensionFromProofMime(file.type)
     const filename = `proof_${requestId}_${crypto.randomUUID()}.${ext}`
     const filepath = join(uploadsDir, filename)
+    const tmpPath = `${filepath}.tmp-${crypto.randomUUID()}`
 
-    // Save file
-    await writeFile(filepath, buffer)
+    try {
+        await writeFile(tmpPath, buffer, { flag: 'wx' })
+        await rename(tmpPath, filepath)
+
+        const written = await stat(filepath)
+        if (written.size !== buffer.length || written.size <= 0) {
+            throw new Error('Saved proof size mismatch')
+        }
+    } finally {
+        await unlink(tmpPath).catch(() => null)
+    }
+
+    const proofPublicPath = buildProofPublicPath(filename)
 
     const reqRecord = await prisma.request.findUnique({
         where: { id: requestId },
@@ -55,7 +73,7 @@ async function uploadProof(formData: FormData) {
     await prisma.request.update({
         where: { id: requestId },
         data: {
-            proofOfPurchase: `/uploads/proofs/${filename}`,
+            proofOfPurchase: proofPublicPath,
             proofMime: file.type,
             proofSize: file.size,
             status: 'COMPLETED'
@@ -88,7 +106,7 @@ async function uploadProof(formData: FormData) {
             action: 'PROOF_UPLOADED',
             entityType: 'REQUEST',
             entityId: requestId,
-            details: JSON.stringify({ proof: `/uploads/proofs/${filename}`, mime: file.type, size: file.size })
+            details: JSON.stringify({ proof: proofPublicPath, mime: file.type, size: file.size })
         }
     })
 

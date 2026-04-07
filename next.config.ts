@@ -3,7 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
-      bodySizeLimit: '10mb'
+      // Keep a little headroom above the app's 10MB proof limit for multipart overhead.
+      bodySizeLimit: '12mb'
     }
   }
 };

@@ -11,24 +11,47 @@ import { getCaisseOpeningBalanceSetting } from '@/lib/caisse-settings'
 import { LayoutDashboard, FileText, DollarSign, Users, Settings } from 'lucide-react'
 import { fr } from '@/lib/translations'
 
-function toDate(day: string) {
-    return new Date(`${day}T00:00:00`)
+function toMonthKey(date: Date) {
+    const y = date.getFullYear()
+    const m = String(date.getMonth() + 1).padStart(2, '0')
+    return `${y}-${m}`
 }
 
-export default async function CaissePage({ searchParams }: { searchParams: Promise<{ day?: string }> }) {
+function parseMonthKey(monthKey?: string | null) {
+    if (!monthKey) return null
+    const match = /^(\d{4})-(\d{2})$/.exec(monthKey)
+    if (!match) return null
+    const year = Number(match[1])
+    const month = Number(match[2])
+    if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) return null
+    return { year, month }
+}
+
+export default async function CaissePage({
+    searchParams
+}: {
+    searchParams: Promise<{ day?: string; month?: string; view?: string }>
+}) {
     const session = await auth()
     if (!session) redirect('/login')
     if (!canAccessCaisse(session.user.role)) redirect('/dashboard')
 
     const sp = await searchParams
     const today = new Date()
-    const selectedDayKey = sp?.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) ? sp.day : toDayKey(today)
-    const selectedDate = toDate(selectedDayKey)
+    const todayDayKey = toDayKey(today)
+    const todayMonthKey = toMonthKey(today)
+    const requestedDayKey = sp?.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) ? sp.day : undefined
+    const requestedMonthKey = parseMonthKey(sp?.month) ? sp?.month : undefined
+    const dayMonthKey = requestedDayKey?.slice(0, 7)
+    const monthFromDayKey = parseMonthKey(dayMonthKey) ? dayMonthKey : undefined
+    const selectedMonthKey = requestedMonthKey ?? monthFromDayKey ?? todayMonthKey
+    const selectedView = sp?.view === 'months' ? 'months' : 'days'
+    const parsedSelectedMonth = parseMonthKey(selectedMonthKey) ?? parseMonthKey(todayMonthKey)!
 
-    const monthStart = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1)
-    const monthEnd = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 1)
+    const monthStart = new Date(parsedSelectedMonth.year, parsedSelectedMonth.month - 1, 1)
+    const monthEnd = new Date(parsedSelectedMonth.year, parsedSelectedMonth.month, 1)
 
-    const [days, currentDay, formOptions, defaultOpeningBalance] = await Promise.all([
+    const [days, allDays, formOptions, defaultOpeningBalance] = await Promise.all([
         prisma.caisseDay.findMany({
             where: {
                 date: {
@@ -36,6 +59,28 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
                     lt: monthEnd
                 }
             },
+            include: {
+                movements: {
+                    select: {
+                        id: true,
+                        date: true,
+                        category: true,
+                        responsable: true,
+                        recuPar: true,
+                        paymentMode: true,
+                        section: true,
+                        amount: true,
+                        description: true,
+                        type: true,
+                        recapTransaction: { select: { id: true } },
+                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                    },
+                    orderBy: [{ date: 'asc' }, { createdAt: 'asc' }]
+                }
+            },
+            orderBy: { date: 'desc' }
+        }),
+        prisma.caisseDay.findMany({
             include: {
                 movements: {
                     select: {
@@ -48,24 +93,30 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
             },
             orderBy: { date: 'desc' }
         }),
-        prisma.caisseDay.findUnique({
-            where: { day: selectedDayKey },
-            include: {
-                createdBy: { select: { id: true, name: true, role: true } },
-                submittedBy: { select: { id: true, name: true } },
-                validatedBy: { select: { id: true, name: true } },
-                movements: {
-                    include: {
-                        recapTransaction: { select: { id: true } },
-                        paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
-                    },
-                    orderBy: [{ date: 'asc' }, { createdAt: 'asc' }]
-                }
-            }
-        }),
         getCaisseFormOptions(),
         getCaisseOpeningBalanceSetting()
     ])
+
+    const selectedDayKey =
+        (requestedDayKey && requestedDayKey.startsWith(`${selectedMonthKey}-`) ? requestedDayKey : undefined) ??
+        days[0]?.day ??
+        (selectedMonthKey === todayMonthKey ? todayDayKey : `${selectedMonthKey}-01`)
+
+    const currentDay = await prisma.caisseDay.findUnique({
+        where: { day: selectedDayKey },
+        include: {
+            createdBy: { select: { id: true, name: true, role: true } },
+            submittedBy: { select: { id: true, name: true } },
+            validatedBy: { select: { id: true, name: true } },
+            movements: {
+                include: {
+                    recapTransaction: { select: { id: true } },
+                    paymentModeRef: { select: { code: true, countsInCaisseBalance: true } }
+                },
+                orderBy: [{ date: 'asc' }, { createdAt: 'asc' }]
+            }
+        }
+    })
 
     const navigation = [
         { name: fr.nav.dashboard, href: '/dashboard', icon: <LayoutDashboard className="h-5 w-5" /> },
@@ -93,6 +144,59 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
         }
     })
 
+    const monthDayDetails = days.map((d) => ({
+        id: d.id,
+        day: d.day,
+        status: d.status,
+        openingBalance: d.openingBalance,
+        movements: d.movements.map((m) => ({
+            ...m,
+            date: toDayKey(m.date),
+            countsInBalance: movementCountsInBalance(m)
+        }))
+    }))
+
+    const monthSummaryMap = new Map<string, {
+        monthKey: string
+        dayCount: number
+        movementCount: number
+        totalIn: number
+        totalOut: number
+        latestDay: string
+    }>()
+
+    for (const day of allDays) {
+        const monthKey = day.day.slice(0, 7)
+        const { totalIn, totalOut } = computeCaisseTotals(day.movements, day.openingBalance)
+        const existing = monthSummaryMap.get(monthKey)
+        if (existing) {
+            existing.dayCount += 1
+            existing.movementCount += day.movements.length
+            existing.totalIn += totalIn
+            existing.totalOut += totalOut
+            if (day.day > existing.latestDay) {
+                existing.latestDay = day.day
+            }
+            continue
+        }
+
+        monthSummaryMap.set(monthKey, {
+            monthKey,
+            dayCount: 1,
+            movementCount: day.movements.length,
+            totalIn,
+            totalOut,
+            latestDay: day.day
+        })
+    }
+
+    const monthSummaries = Array.from(monthSummaryMap.values())
+        .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+        .map((summary) => ({
+            ...summary,
+            net: summary.totalIn - summary.totalOut
+        }))
+
     const currentDaySerialized = currentDay
         ? {
             ...currentDay,
@@ -108,11 +212,15 @@ export default async function CaissePage({ searchParams }: { searchParams: Promi
     return (
         <DashboardLayout user={session.user} navigation={navigation}>
             <CaisseDashboard
-                key={selectedDayKey}
+                key={`${selectedView}-${selectedMonthKey}-${selectedDayKey}`}
                 userRole={session.user.role}
                 currentUserName={session.user.name}
                 selectedDayKey={selectedDayKey}
+                selectedMonthKey={selectedMonthKey}
+                selectedView={selectedView}
                 days={daySummaries}
+                monthSummaries={monthSummaries}
+                monthDayDetails={monthDayDetails}
                 currentDay={currentDaySerialized}
                 formOptions={formOptions}
                 defaultOpeningBalance={defaultOpeningBalance}

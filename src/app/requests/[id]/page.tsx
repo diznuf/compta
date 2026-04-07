@@ -66,7 +66,9 @@ export default async function RequestDetailPage({ params }: { params: Promise<{ 
     const canApprove = isAdmin(session.user.role)
     const isRequester = session.user.id === request.requesterId
     const canViewProof = !!request.proofOfPurchase && (isRequester || canApprove || session.user.role === 'CEO')
-    const isImageProof = request.proofOfPurchase ? request.proofOfPurchase.toLowerCase().match(/\.(png|jpg|jpeg|gif)$/) : false
+    const isImageProof = !!request.proofMime?.startsWith('image/')
+    const proofViewHref = `/api/requests/${request.id}/proof`
+    const proofDownloadHref = `${proofViewHref}?download=1`
     const txStatus = request.transaction?.status
     const requesterEditAllowed = isRequester && !request.proofOfPurchase && request.status !== 'COMPLETED'
     const accountingEditAllowed = session.user.role === 'ACCOUNTING' && !request.proofOfPurchase && request.status !== 'COMPLETED'
@@ -171,9 +173,9 @@ export default async function RequestDetailPage({ params }: { params: Promise<{ 
                                     <FileText className="h-5 w-5 text-blue-600" />
                                     <h3 className="text-sm font-semibold text-slate-700">Preuve d'achat</h3>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-3">
+                                {canViewProof ? (<div className="flex flex-wrap items-center gap-3">
                                     <a
-                                        href={request.proofOfPurchase}
+                                        href={proofViewHref}
                                         target="_blank"
                                         rel="noreferrer"
                                         className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-50 text-blue-700 font-semibold hover:bg-blue-100 transition-colors"
@@ -182,18 +184,17 @@ export default async function RequestDetailPage({ params }: { params: Promise<{ 
                                         Voir la preuve
                                     </a>
                                     <a
-                                        href={request.proofOfPurchase}
-                                        download
+                                        href={proofDownloadHref}
                                         className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-slate-100 text-slate-800 font-semibold hover:bg-slate-200 transition-colors"
                                     >
                                         <Download className="h-4 w-4" />
                                         Télécharger
                                     </a>
-                                </div>
+                                </div>) : (<p className="text-sm text-slate-600">Vous n&apos;avez pas l&apos;autorisation de consulter cette preuve.</p>)}
                                 {canViewProof && isImageProof && (
                                     <div className="mt-2 rounded-lg border border-slate-200 overflow-hidden bg-slate-50">
                                         <img
-                                            src={request.proofOfPurchase}
+                                            src={proofViewHref}
                                             alt="Preuve d'achat"
                                             className="max-h-[420px] w-full object-contain bg-white"
                                         />

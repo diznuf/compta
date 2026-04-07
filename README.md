@@ -71,13 +71,15 @@ PORT=3001
 HOSTNAME=0.0.0.0
 AUTH_URL=https://SERVER_IP_OR_DNS
 NEXTAUTH_URL=https://SERVER_IP_OR_DNS
-AUTH_SECRET=change-me-in-prod
+AUTH_SECRET=diz
 AUTH_TRUST_HOST=true
+PROOF_UPLOAD_DIR=C:\\Users\\HP\\compta\\public\\uploads\\proofs
 ```
 
 Important:
 - `AUTH_URL` and `NEXTAUTH_URL` must match the URL users open in browser.
 - Use HTTPS URL.
+- `PROOF_UPLOAD_DIR` should point to a stable writable directory on the server.
 
 ## 2) Build and start app
 
