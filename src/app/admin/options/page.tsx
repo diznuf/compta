@@ -6,6 +6,8 @@ import { isAdmin } from '@/lib/authz'
 import { getCaisseOpeningBalanceSetting, setCaisseOpeningBalanceSetting } from '@/lib/caisse-settings'
 import { recalcAllStoredCaisseDayClosingBalances } from '@/lib/caisse-day-balance'
 import { createPaymentModeOption, listPaymentModes, updatePaymentModeOption } from '@/lib/payment-mode-store'
+import { getRecapCardSettings, setRecapCardSettings } from '@/lib/recap-card-settings'
+import { defaultRecapCards, normalizeRecapCardValue, type RecapCardConfig } from '@/lib/recap-cards'
 import { LayoutDashboard, FileText, DollarSign, Users, Settings, Plus, Trash2 } from 'lucide-react'
 import { revalidatePath } from 'next/cache'
 
@@ -22,6 +24,13 @@ type PaymentModeCardProps = {
     items: { id: string; name: string; code: string; countsInCaisseBalance: boolean }[]
     addAction: (formData: FormData) => Promise<void>
     deleteAction: (id: string) => Promise<void>
+    updateAction: (formData: FormData) => Promise<void>
+}
+
+type RecapMetricCardsProps = {
+    cards: RecapCardConfig[]
+    categories: { id: string; name: string }[]
+    paymentModes: { id: string; name: string }[]
     updateAction: (formData: FormData) => Promise<void>
 }
 
@@ -157,6 +166,49 @@ async function updateCaisseOpeningBalance(formData: FormData) {
         revalidatePath('/admin/options'),
         revalidatePath('/caisse')
     ])
+}
+
+async function updateRecapMetricCards(formData: FormData) {
+    'use server'
+    const session = await auth()
+    if (!session || !isAdmin(session.user.role)) return
+
+    const cards = defaultRecapCards.map((fallback) => ({
+        key: fallback.key,
+        title: String(formData.get(`${fallback.key}.title`) || '').trim() || fallback.title,
+        category: String(formData.get(`${fallback.key}.category`) || '').trim(),
+        paymentModes: formData
+            .getAll(`${fallback.key}.paymentModes`)
+            .map((value) => String(value).trim())
+            .filter(Boolean)
+    }))
+
+    await setRecapCardSettings(cards)
+    await Promise.all([
+        revalidatePath('/admin/options'),
+        revalidatePath('/recap')
+    ])
+}
+
+function withCurrentOption(options: string[], current: string) {
+    const values = new Set(options)
+    const trimmed = current.trim()
+    if (trimmed) values.add(trimmed)
+    return Array.from(values).sort((a, b) => a.localeCompare(b, 'fr'))
+}
+
+function withCurrentOptions(options: string[], current: string[]) {
+    const values = new Set(options)
+    current.forEach((value) => {
+        const trimmed = value.trim()
+        if (trimmed) values.add(trimmed)
+    })
+    return Array.from(values).sort((a, b) => a.localeCompare(b, 'fr'))
+}
+
+function isSelectedOption(options: string[], value: string) {
+    const normalizedValue = normalizeRecapCardValue(value)
+    return options.some((option) => normalizeRecapCardValue(option) === normalizedValue)
 }
 
 function ResourceCard({
@@ -305,6 +357,82 @@ function PaymentModeCard({ items, addAction, deleteAction, updateAction }: Payme
     )
 }
 
+function RecapMetricCards({ cards, categories, paymentModes, updateAction }: RecapMetricCardsProps) {
+    const categoryNames = categories.map((item) => item.name)
+    const paymentModeNames = paymentModes.map((item) => item.name)
+
+    return (
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6">
+            <div className="mb-4">
+                <h3 className="text-lg font-semibold text-slate-900">Cartes Recap</h3>
+                <p className="text-sm text-slate-600 mt-1">Choisissez les categories et modes de paiement a additionner.</p>
+            </div>
+            <form action={updateAction} className="space-y-4">
+                {cards.map((card) => (
+                    <div key={card.key} className="rounded-lg border border-slate-200 p-4 space-y-3">
+                        <div>
+                            <label className="block text-sm font-medium text-slate-700 mb-1">Titre</label>
+                            <input
+                                type="text"
+                                name={`${card.key}.title`}
+                                defaultValue={card.title}
+                                className="w-full px-3 py-2 rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            />
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-2">
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-1">Categorie</label>
+                                <select
+                                    name={`${card.key}.category`}
+                                    defaultValue={card.category}
+                                    className="w-full px-3 py-2 rounded border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                >
+                                    <option value="">Toutes les categories</option>
+                                    {withCurrentOption(categoryNames, card.category).map((category) => (
+                                        <option key={category} value={category}>{category}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-sm font-medium text-slate-700 mb-1">Modes de paiement</label>
+                                <div className="max-h-44 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-3 space-y-2">
+                                    {(() => {
+                                        const paymentModeOptions = withCurrentOptions(paymentModeNames, card.paymentModes)
+
+                                        return (
+                                            <>
+                                                {paymentModeOptions.map((paymentMode) => (
+                                                    <label key={paymentMode} className="flex items-center gap-2 text-sm text-slate-700">
+                                                        <input
+                                                            type="checkbox"
+                                                            name={`${card.key}.paymentModes`}
+                                                            value={paymentMode}
+                                                            defaultChecked={isSelectedOption(card.paymentModes, paymentMode)}
+                                                            className="rounded border-slate-300"
+                                                        />
+                                                        {paymentMode}
+                                                    </label>
+                                                ))}
+                                                {paymentModeOptions.length === 0 && <p className="text-sm text-slate-500">Aucun mode</p>}
+                                            </>
+                                        )
+                                    })()}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                ))}
+                <button
+                    type="submit"
+                    className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-700 transition-colors"
+                >
+                    Sauver les cartes
+                </button>
+            </form>
+        </div>
+    )
+}
+
 export default async function OptionsPage() {
     const session = await auth()
     if (!session) redirect('/login')
@@ -320,11 +448,12 @@ export default async function OptionsPage() {
         navigation.push({ name: 'Utilisateurs', href: '/users', icon: <Users className="h-5 w-5" /> })
     }
 
-    const [categories, paymentModes, sections, caisseOpeningBalance] = await Promise.all([
+    const [categories, paymentModes, sections, caisseOpeningBalance, recapCards] = await Promise.all([
         prisma.category.findMany({ orderBy: { name: 'asc' } }),
         listPaymentModes(),
         prisma.section.findMany({ orderBy: { name: 'asc' } }),
-        getCaisseOpeningBalanceSetting()
+        getCaisseOpeningBalanceSetting(),
+        getRecapCardSettings()
     ])
 
     return (
@@ -358,6 +487,13 @@ export default async function OptionsPage() {
                         </button>
                     </form>
                 </div>
+
+                <RecapMetricCards
+                    cards={recapCards}
+                    categories={categories}
+                    paymentModes={paymentModes}
+                    updateAction={updateRecapMetricCards}
+                />
 
                 <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
                     <ResourceCard

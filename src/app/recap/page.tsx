@@ -7,6 +7,7 @@ import { fr } from '@/lib/translations'
 import { RecapDashboard } from '@/components/RecapDashboard'
 import { isAdmin } from '@/lib/authz'
 import { toDayKey } from '@/lib/caisse'
+import { getRecapCardSettings } from '@/lib/recap-card-settings'
 
 export default async function RecapPage({ searchParams }: { searchParams: Promise<{ month?: string; year?: string }> }) {
     const session = await auth()
@@ -40,7 +41,7 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
     const startOfMonth = new Date(yearParam, monthParam, 1)
     const endOfMonth = new Date(yearParam, monthParam + 1, 0, 23, 59, 59, 999)
 
-    const [transactions, pendingTx, period] = await Promise.all([
+    const [transactions, pendingTx, period, recapCards] = await Promise.all([
         prisma.transaction.findMany({
             where: {
                 status: { in: ['FINALIZED', 'RECORDED', 'PENDING_PROOF', ''] },
@@ -59,7 +60,7 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
             orderBy: {
                 date: 'desc'
             },
-            take: 200
+            take: 5000
         }),
         prisma.transaction.findMany({
             where: { status: { in: ['PENDING_PROOF'] } },
@@ -67,7 +68,8 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
         }),
         prisma.balancePeriod.findUnique({
             where: { month_year: { month: monthParam, year: yearParam } }
-        })
+        }),
+        getRecapCardSettings()
     ])
 
     const pendingCounts = {
@@ -103,6 +105,7 @@ export default async function RecapPage({ searchParams }: { searchParams: Promis
                 closingBalance={period?.closingBalance ?? null}
                 periodStatus={period?.status ?? 'UNSET'}
                 currentBalance={currentBalance}
+                recapCards={recapCards}
             />
         </DashboardLayout>
     )

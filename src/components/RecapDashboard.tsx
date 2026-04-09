@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Clock, Download, ExternalLink, Filter, PieChart, RefreshCw, Search } from 'lucide-react'
 import { isAdmin } from '@/lib/authz'
 import { dayKeyToDate } from '@/lib/caisse'
+import { defaultRecapCards, matchesRecapCardFilter, type RecapCardConfig } from '@/lib/recap-cards'
 import { RecapChart } from './RecapChart'
 
 type Role = Parameters<typeof isAdmin>[0]
@@ -187,7 +188,8 @@ export function RecapDashboard({
     openingBalance = 0,
     closingBalance = null,
     periodStatus = 'UNSET',
-    currentBalance
+    currentBalance,
+    recapCards = defaultRecapCards
 }: {
     transactions: Transaction[]
     userRole: Role
@@ -198,6 +200,7 @@ export function RecapDashboard({
     closingBalance?: number | null
     periodStatus?: string
     currentBalance?: number
+    recapCards?: RecapCardConfig[]
 }) {
     const [filters, setFilters] = useState<Filters>({})
     const [periodActionLoading, setPeriodActionLoading] = useState(false)
@@ -380,6 +383,17 @@ export function RecapDashboard({
             balance: effectiveOpening + totalIn - totalOut
         }
     }, [filteredForCalc, effectiveOpening])
+
+    const recapCardTotals = useMemo(() => {
+        const baseTransactions = transactions.filter((t) => t.category !== 'SOLD OVERTURE')
+
+        return recapCards.map((card) => ({
+            ...card,
+            total: baseTransactions
+                .filter((transaction) => matchesRecapCardFilter(transaction, card))
+                .reduce((sum, transaction) => sum + transaction.amount, 0)
+        }))
+    }, [transactions, recapCards])
 
     const inTx = filteredForCalc.filter((t) => t.type === 'IN')
     const outTx = filteredForCalc.filter((t) => t.type === 'OUT')
@@ -633,6 +647,15 @@ export function RecapDashboard({
                         </span>
                     </div>
                 </div>
+                {recapCardTotals.map((card) => (
+                    <div key={card.key} className="rounded-[28px] border border-amber-200 bg-amber-50 p-5 shadow-sm space-y-2">
+                        <div className="text-sm font-semibold uppercase tracking-wide text-amber-900">{card.title}</div>
+                        <div className="text-3xl font-bold text-slate-900">{card.total.toLocaleString('fr-FR', { minimumFractionDigits: 2 })} DA</div>
+                        <div className="text-xs text-slate-600">
+                            {[card.category || 'Toutes catégories', card.paymentModes.length ? card.paymentModes.join(', ') : 'Tous modes'].join(' / ')}
+                        </div>
+                    </div>
+                ))}
             </div>
 
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
